@@ -301,7 +301,7 @@ fun DesktopScreen(
                                 modifier = Modifier
                                     .offset(x = xOffset, y = yOffset)
                                     .size(width = wWidth, height = wHeight),
-                                transparent = transparentWidgets,
+                                transparent = widget.transparentBackground ?: transparentWidgets,
                                 onClick = { onWidgetTap(widget, dataState) },
                                 onLongClick = { onWidgetLongPress(widget) }
                             ) {

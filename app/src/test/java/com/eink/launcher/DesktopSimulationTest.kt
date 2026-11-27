@@ -653,6 +653,39 @@ class DesktopSimulationTest {
     }
 
     @Test
+    fun `widget span dialog toggles transparent background per widget`() {
+        var appliedWidget: WidgetItem? = null
+        val widget = WidgetItem(
+            id = "w_clock",
+            type = WidgetType.CLOCK,
+            col = 0,
+            row = 0,
+            colSpan = 2,
+            rowSpan = 2
+        )
+        composeRule.setContent {
+            EInkTheme {
+                WidgetSpanDialog(
+                    widget = widget,
+                    allWidgets = listOf(widget),
+                    grid = GridConfig(),
+                    hasAndroidConfigure = false,
+                    onDismiss = {},
+                    onApplyPlacement = { appliedWidget = it },
+                    onOpenWidgetSettings = {},
+                    onConfigureAndroidWidget = {},
+                    onRefreshWidget = {},
+                    onRemoveWidget = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("Transparent Background").performClick()
+        composeRule.onNodeWithText("Apply 2×2").performClick()
+        composeRule.waitForIdle()
+        assertEquals(true, appliedWidget?.transparentBackground)
+    }
+
+    @Test
     fun `desktop hides custom status bar when disabled and swipe down opens notifications`() {
         var swipeDownTriggered = false
         composeRule.setContent {

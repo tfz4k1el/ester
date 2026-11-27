@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,6 +45,7 @@ fun WidgetSpanDialog(
     allWidgets: List<WidgetItem>,
     grid: GridConfig,
     hasAndroidConfigure: Boolean,
+    defaultTransparent: Boolean = false,
     isAddingNew: Boolean = false,
     onDismiss: () -> Unit,
     onApplyPlacement: (WidgetItem) -> Unit,
@@ -57,13 +59,15 @@ fun WidgetSpanDialog(
     var col by remember(widget.id) { mutableIntStateOf(widget.col.coerceIn(0, (grid.columns - 1).coerceAtLeast(0))) }
     var row by remember(widget.id) { mutableIntStateOf(widget.row.coerceIn(0, (grid.rows - 1).coerceAtLeast(0))) }
     var page by remember(widget.id) { mutableIntStateOf(widget.page.coerceIn(0, (grid.pageCount - 1).coerceAtLeast(0))) }
+    var transparentBg by remember(widget.id) { mutableStateOf(widget.transparentBackground ?: defaultTransparent) }
 
     val candidate = widget.copy(
         page = page,
         col = col,
         row = row,
         colSpan = colSpan,
-        rowSpan = rowSpan
+        rowSpan = rowSpan,
+        transparentBackground = transparentBg
     )
     val placementCheck = GridSolver.tryFitOrShift(candidate, allWidgets, grid.columns, grid.rows)
     val effectiveCandidate = (placementCheck as? PlacementResult.Valid)?.item ?: candidate
@@ -154,6 +158,12 @@ fun WidgetSpanDialog(
                     onValueChange = { page = it - 1 }
                 )
             }
+
+            SettingToggleRow(
+                label = "Transparent Background",
+                checked = transparentBg,
+                onToggle = { transparentBg = !transparentBg }
+            )
 
             if (placementCheck is PlacementResult.Invalid) {
                 Row(

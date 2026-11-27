@@ -428,7 +428,7 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun SettingToggleRow(
+internal fun SettingToggleRow(
     label: String,
     checked: Boolean,
     onToggle: () -> Unit

@@ -437,6 +437,7 @@ class MainActivity : ComponentActivity() {
                         allWidgets = state.layout.widgets,
                         grid = state.layout.grid,
                         hasAndroidConfigure = hasConfigure,
+                        defaultTransparent = transparentWidgets,
                         isAddingNew = isAddingNew,
                         onDismiss = {
                             if (isAddingNew) viewModel.cancelDraftWidget()

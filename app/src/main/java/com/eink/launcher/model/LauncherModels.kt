@@ -263,7 +263,8 @@ data class WidgetItem(
     val photoConfig: PhotoConfig? = null,
     val habitConfig: HabitConfig? = null,
     val quickTileConfig: QuickTileConfig? = null,
-    val readingStreakConfig: ReadingStreakConfig? = null
+    val readingStreakConfig: ReadingStreakConfig? = null,
+    val transparentBackground: Boolean? = null
 )
 
 @Serializable
