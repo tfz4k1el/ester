@@ -36,8 +36,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.eink.launcher.data.InstalledWidgetProvider
-import com.eink.launcher.data.JsonWidgetEngine
-import com.eink.launcher.data.WidgetJsonTemplates
 import com.eink.launcher.model.AppEntry
 import com.eink.launcher.model.CurrentlyReadingConfig
 import com.eink.launcher.model.DeviceStatus
@@ -50,7 +48,6 @@ import com.eink.launcher.model.StreakConfig
 import com.eink.launcher.model.WeatherCondition
 import com.eink.launcher.model.WeatherConfig
 import com.eink.launcher.model.WeatherData
-import com.eink.launcher.model.WidgetDataState
 import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
 import com.eink.launcher.ui.components.EInkButton
@@ -66,8 +63,6 @@ import com.eink.launcher.ui.widgets.CalendarWidget
 import com.eink.launcher.ui.widgets.ClockWidget
 import com.eink.launcher.ui.widgets.CurrentlyReadingWidget
 import com.eink.launcher.ui.widgets.HabitTrackerWidget
-import com.eink.launcher.ui.widgets.JsonSduiWidget
-import com.eink.launcher.ui.widgets.MonthProgressWidget
 import com.eink.launcher.ui.widgets.MoonPhaseWidget
 import com.eink.launcher.ui.widgets.PhotoWidget
 import com.eink.launcher.ui.widgets.QuickTileWidget
@@ -99,9 +94,6 @@ fun AddWidgetScreen(
     val tabs = listOf("Built-in", "3rd-Party", "App Shortcuts")
     val smallShape = LocalEInkShapes.current.smallBoxCorner
 
-    val sampleEngine = remember { JsonWidgetEngine(null) }
-    val sampleCardData = remember { sampleEngine.parseRawJson(WidgetJsonTemplates.MINIMAL_CARD_SAMPLE) }
-    val sampleMonthData = remember { sampleEngine.parseRawJson(WidgetJsonTemplates.HABIT_MATRIX_SAMPLE) }
     val sampleWeatherData = remember {
         WeatherData(
             locationName = "London",
@@ -126,9 +118,7 @@ fun AddWidgetScreen(
             BuiltInPreviewSpec(WidgetType.CURRENTLY_READING, "Book cover & reading progress", fullWidth = true, previewHeight = 128.dp),
             BuiltInPreviewSpec(WidgetType.READING_STREAK, "Daily goal, streak & 7d bars", fullWidth = true, previewHeight = 112.dp),
             BuiltInPreviewSpec(WidgetType.QUICK_TILE, "Wi-Fi, Bluetooth, Brightness...", fullWidth = false, previewHeight = 126.dp),
-            BuiltInPreviewSpec(WidgetType.MONTH_PROGRESS, "Elapsed days matrix", fullWidth = false),
-            BuiltInPreviewSpec(WidgetType.MOON_PHASE, "Lunar phase & times", fullWidth = false),
-            BuiltInPreviewSpec(WidgetType.JSON_CARD, "Pull notes or stats from storage file", fullWidth = true, previewHeight = 148.dp)
+            BuiltInPreviewSpec(WidgetType.MOON_PHASE, "Lunar phase & times", fullWidth = false)
         )
     }
 
@@ -261,8 +251,6 @@ fun AddWidgetScreen(
                                         BuiltInPreviewTile(
                                             spec = spec,
                                             deviceStatus = deviceStatus,
-                                            sampleCardData = sampleCardData,
-                                            sampleMonthData = sampleMonthData,
                                             sampleWeatherData = sampleWeatherData,
                                             onClick = { onSelectBuiltIn(spec.type) },
                                             modifier = Modifier.weight(1f)
@@ -433,8 +421,6 @@ fun AddWidgetScreen(
 private fun BuiltInPreviewTile(
     spec: BuiltInPreviewSpec,
     deviceStatus: DeviceStatus,
-    sampleCardData: WidgetDataState,
-    sampleMonthData: WidgetDataState,
     sampleWeatherData: WeatherData,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -474,22 +460,17 @@ private fun BuiltInPreviewTile(
                 )
                 WidgetType.STREAK -> StreakWidget(
                     widget = previewWidget,
-                    dataState = WidgetDataState(),
                     isPreview = true
                 )
                 WidgetType.CURRENTLY_READING -> CurrentlyReadingWidget(
                     widget = previewWidget,
-                    dataState = WidgetDataState(),
                     isPreview = true
                 )
                 WidgetType.READING_STREAK -> ReadingStreakWidget(
                     widget = previewWidget,
-                    dataState = WidgetDataState(),
                     isPreview = true
                 )
-                WidgetType.MONTH_PROGRESS -> MonthProgressWidget(dataState = sampleMonthData)
-                WidgetType.MOON_PHASE -> MoonPhaseWidget(dataState = WidgetDataState())
-                WidgetType.JSON_CARD -> JsonSduiWidget(widget = previewWidget, dataState = sampleCardData)
+                WidgetType.MOON_PHASE -> MoonPhaseWidget()
                 else -> Unit
             }
         }

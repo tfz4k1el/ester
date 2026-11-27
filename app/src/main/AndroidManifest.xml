@@ -43,14 +43,6 @@
             </intent-filter>
         </activity>
 
-        <receiver
-            android:name=".data.WidgetJsonPushReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="com.eink.launcher.ACTION_UPDATE_WIDGET" />
-            </intent-filter>
-        </receiver>
-
         <service
             android:name=".data.EsterAccessibilityService"
             android:exported="true"

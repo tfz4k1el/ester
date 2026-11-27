@@ -14,9 +14,7 @@ enum class WidgetType(val displayName: String, val defaultColSpan: Int, val defa
     READING_STREAK("Reading Analytics", 4, 1),
     STREAK("Streaks", 4, 3),
     CURRENTLY_READING("Currently Reading", 4, 1),
-    MONTH_PROGRESS("Month / Matrix Progress", 2, 2),
     MOON_PHASE("Moon Phase", 2, 2),
-    JSON_CARD("Custom JSON Widget", 2, 2),
     APP_SHORTCUT("App Shortcut", 1, 1),
     ANDROID_WIDGET("Android App Widget", 2, 2)
 }
@@ -272,15 +270,6 @@ data class LauncherThemeSettings(
 )
 
 @Serializable
-enum class DataSourceType(val label: String) {
-    NONE("Built-in (No External Data)"),
-    INLINE_JSON("Inline JSON"),
-    LOCAL_FILE("Local JSON File"),
-    HTTP_URL("HTTP JSON URL"),
-    BROADCAST_PUSH("External Broadcast Push")
-}
-
-@Serializable
 data class GridConfig(
     val columns: Int = 4,
     val rows: Int = 5,
@@ -304,10 +293,6 @@ data class WidgetItem(
     val appWidgetId: Int = -1,
     val androidProviderComponent: String = "",
     val shortcutPackage: String = "",
-    val dataSourceType: DataSourceType = DataSourceType.NONE,
-    val dataSourceLocation: String = "",
-    val inlineJson: String = "",
-    val refreshMinutes: Int = 30,
     val weatherConfig: WeatherConfig? = null,
     val photoConfig: PhotoConfig? = null,
     val habitConfig: HabitConfig? = null,
@@ -327,77 +312,6 @@ data class PersistedLauncherData(
     val drawerViewMode: AppDrawerViewMode = AppDrawerViewMode.LIST,
     val widgets: List<WidgetItem> = emptyList(),
     val hiddenPackages: Set<String> = emptySet()
-)
-
-@Serializable
-data class JsonStreakItem(
-    val title: String = "",
-    val currentDays: Int = 0,
-    val targetDays: Int = 30,
-    val startDate: String = "",
-    val endDate: String = ""
-)
-
-@Serializable
-data class JsonWidgetPayload(
-    val version: Int = 1,
-    val title: String? = null,
-    val subtitle: String? = null,
-    val author: String? = null,
-    val timeLeft: String? = null,
-    val coverPath: String? = null,
-    val status: String? = null,
-    val progress: Float? = null,
-    val total: Int? = null,
-    val completed: Int? = null,
-    val label: String? = null,
-    val streak: Int? = null,
-    val todayAmount: Int? = null,
-    val dailyGoal: Int? = null,
-    val goalUnit: String? = null,
-    val weeklyMinutes: List<Int> = emptyList(),
-    val streakItems: List<JsonStreakItem> = emptyList(),
-    val phaseName: String? = null,
-    val phaseFraction: Float? = null,
-    val moonrise: String? = null,
-    val moonset: String? = null,
-    val dateLabel: String? = null,
-    val blocks: List<JsonBlock> = emptyList(),
-    val tapAction: JsonTapAction? = null
-)
-
-@Serializable
-data class JsonBlock(
-    val type: String = "text",
-    val text: String? = null,
-    val left: String? = null,
-    val right: String? = null,
-    val label: String? = null,
-    val value: String? = null,
-    val detail: String? = null,
-    val caption: String? = null,
-    val progress: Float? = null,
-    val total: Int? = null,
-    val filled: Int? = null,
-    val cols: Int? = null,
-    val size: String? = null,
-    val bold: Boolean = false,
-    val items: List<String> = emptyList(),
-    val rowItems: List<JsonKeyValue> = emptyList()
-)
-
-@Serializable
-data class JsonKeyValue(
-    val label: String = "",
-    val value: String = ""
-)
-
-@Serializable
-data class JsonTapAction(
-    val type: String = "none",
-    val packageName: String? = null,
-    val url: String? = null,
-    val action: String? = null
 )
 
 data class AppEntry(
@@ -420,11 +334,4 @@ data class DeviceStatus(
     val isCharging: Boolean = false,
     val wifiConnected: Boolean = false,
     val wifiName: String = ""
-)
-
-data class WidgetDataState(
-    val payload: JsonWidgetPayload? = null,
-    val rawJson: String = "",
-    val error: String? = null,
-    val lastUpdatedEpochMs: Long = 0L
 )

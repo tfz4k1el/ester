@@ -79,16 +79,10 @@ fun WidgetSpanDialog(
         WidgetType.QUICK_TILE,
         WidgetType.READING_STREAK,
         WidgetType.STREAK,
-        WidgetType.CURRENTLY_READING,
-        WidgetType.JSON_CARD,
-        WidgetType.MONTH_PROGRESS,
-        WidgetType.MOON_PHASE
+        WidgetType.CURRENTLY_READING
     )
 
-    val settingsLabel = when (widget.type) {
-        WidgetType.JSON_CARD, WidgetType.MONTH_PROGRESS, WidgetType.MOON_PHASE -> "Link Data File"
-        else -> "Widget Settings"
-    }
+    val settingsLabel = "Widget Settings"
 
     val smallShape = LocalEInkShapes.current.smallBoxCorner
 

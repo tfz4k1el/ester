@@ -63,6 +63,9 @@ fun LauncherSettingsDialog(
     onRemoveCustomFont: (CustomFontEntry) -> Unit,
     onOpenRepo: () -> Unit = {},
     onReportBug: () -> Unit = {},
+    dbSummary: String = "",
+    onBackupDatabase: () -> Unit = {},
+    onRestoreDatabase: () -> Unit = {},
     onSave: (
         newHeaderTitle: String,
         newIndicatorStyle: PageIndicatorStyle,
@@ -331,7 +334,45 @@ fun LauncherSettingsDialog(
                 }
             }
 
-            // Section 5: About
+            // Section 5: Data & Backup
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionLabel("Data & Backup")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.2.dp, EInkColors.Black, smallShape)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    EInkText(
+                        text = "Habits, streaks, and reading logs are stored locally in SQLite (ester_data.db).",
+                        style = EInkTypography.Caption
+                    )
+                    if (dbSummary.isNotBlank()) {
+                        EInkText(
+                            text = dbSummary,
+                            style = EInkTypography.Caption.copy(color = EInkColors.Black, fontWeight = FontWeight.Medium)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        EInkButton(
+                            label = "Backup DB",
+                            onClick = onBackupDatabase,
+                            modifier = Modifier.weight(1f)
+                        )
+                        EInkButton(
+                            label = "Restore DB",
+                            onClick = onRestoreDatabase,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // Section 6: About
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionLabel("About")
                 Column(

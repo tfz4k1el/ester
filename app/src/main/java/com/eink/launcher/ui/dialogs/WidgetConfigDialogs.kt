@@ -50,7 +50,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.eink.launcher.model.AppEntry
 import com.eink.launcher.model.CurrentlyReadingConfig
-import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.HabitConfig
 import com.eink.launcher.model.HabitStatus
 import com.eink.launcher.model.PhotoConfig
@@ -127,186 +126,9 @@ fun EInkTextInput(
 }
 
 @Composable
-fun DataFileLinkDialog(
-    widget: WidgetItem,
-    availableStorageFiles: List<File>,
-    pickedFileUri: String? = null,
-    onConsumePickedFile: () -> Unit = {},
-    onBrowseStorageFile: () -> Unit,
-    onDismiss: () -> Unit,
-    onSave: (WidgetItem) -> Unit
-) {
-    var title by remember(widget.id) { mutableStateOf(widget.title) }
-    var sourceType by remember(widget.id) { mutableStateOf(widget.dataSourceType) }
-    var location by remember(widget.id) { mutableStateOf(widget.dataSourceLocation) }
-    val smallShape = LocalEInkShapes.current.smallBoxCorner
-
-    LaunchedEffect(pickedFileUri) {
-        if (!pickedFileUri.isNullOrBlank()) {
-            sourceType = DataSourceType.LOCAL_FILE
-            location = pickedFileUri
-            onConsumePickedFile()
-        }
-    }
-
-    EInkDialogFrame(
-        title = "Link Data File",
-        onDismiss = onDismiss
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 540.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                EInkText("Widget Name", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold))
-                EInkTextInput(
-                    value = title,
-                    onValueChange = { title = it },
-                    placeholder = "Widget Title",
-                    singleLine = true
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                EInkText("Data Source", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ChoiceChip(
-                        label = "File",
-                        selected = sourceType == DataSourceType.LOCAL_FILE,
-                        onClick = { sourceType = DataSourceType.LOCAL_FILE },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ChoiceChip(
-                        label = "Built-in",
-                        selected = sourceType == DataSourceType.NONE || sourceType == DataSourceType.INLINE_JSON,
-                        onClick = {
-                            sourceType = if (widget.type == WidgetType.JSON_CARD && widget.inlineJson.isNotBlank()) {
-                                DataSourceType.INLINE_JSON
-                            } else {
-                                DataSourceType.NONE
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ChoiceChip(
-                        label = "Web",
-                        selected = sourceType == DataSourceType.HTTP_URL,
-                        onClick = { sourceType = DataSourceType.HTTP_URL },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ChoiceChip(
-                        label = "Push",
-                        selected = sourceType == DataSourceType.BROADCAST_PUSH,
-                        onClick = { sourceType = DataSourceType.BROADCAST_PUSH },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            if (sourceType == DataSourceType.LOCAL_FILE) {
-                EInkText(
-                    text = "Use Browse Storage to pick a JSON file (recommended on Android 11+), or select from Documents/ester/.",
-                    style = EInkTypography.Caption
-                )
-                EInkButton(
-                    label = "Browse Storage...",
-                    onClick = onBrowseStorageFile,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (availableStorageFiles.isNotEmpty()) {
-                    EInkText(
-                        text = "Files in Documents/ester/",
-                        style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold)
-                    )
-                    availableStorageFiles.forEach { file ->
-                        ChoiceChip(
-                            label = file.name,
-                            selected = location == file.absolutePath || location == file.name,
-                            onClick = { location = file.absolutePath },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    EInkText("Linked File Path", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Medium))
-                    EInkTextInput(
-                        value = location,
-                        onValueChange = { location = it },
-                        placeholder = "Pick a file from storage",
-                        singleLine = true
-                    )
-                }
-            } else if (sourceType == DataSourceType.HTTP_URL) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    EInkText("Web Address", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Medium))
-                    EInkTextInput(
-                        value = location,
-                        onValueChange = { location = it },
-                        placeholder = "https://example.com/widget-data.json",
-                        singleLine = true
-                    )
-                }
-            } else if (sourceType == DataSourceType.BROADCAST_PUSH) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, EInkColors.Black, smallShape)
-                        .padding(10.dp)
-                ) {
-                    EInkText(
-                        text = "Send broadcast com.eink.launcher.ACTION_UPDATE_WIDGET with widget_id=\"${widget.id}\" and json=\"{...}\".",
-                        style = EInkTypography.Caption
-                    )
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, EInkColors.Black, smallShape)
-                        .padding(10.dp)
-                ) {
-                    EInkText(
-                        text = "Using built-in data.",
-                        style = EInkTypography.Caption
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                EInkButton(label = "Cancel", onClick = onDismiss, modifier = Modifier.weight(1f))
-                EInkButton(
-                    label = "Save",
-                    filled = true,
-                    onClick = {
-                        onSave(
-                            widget.copy(
-                                title = title.trim(),
-                                dataSourceType = sourceType,
-                                dataSourceLocation = location.trim()
-                            )
-                        )
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
 fun WeatherSettingsDialog(
     widget: WidgetItem,
     onSearchCity: suspend (String) -> List<GeoCityResult>,
-    onLinkDataFile: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (WidgetItem) -> Unit
 ) {
@@ -412,12 +234,6 @@ fun WeatherSettingsDialog(
                     modifier = Modifier.weight(1f)
                 )
             }
-
-            EInkButton(
-                label = "Link External File (Optional)",
-                onClick = onLinkDataFile,
-                modifier = Modifier.fillMaxWidth()
-            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -865,7 +681,6 @@ fun QuickTileSettingsDialog(
 fun ReadingStreakSettingsDialog(
     widget: WidgetItem,
     installedApps: List<AppEntry>,
-    onLinkDataFile: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (WidgetItem) -> Unit
 ) {
@@ -961,12 +776,6 @@ fun ReadingStreakSettingsDialog(
                     )
                 }
             }
-
-            EInkButton(
-                label = "Pull Progress from Storage File",
-                onClick = onLinkDataFile,
-                modifier = Modifier.fillMaxWidth()
-            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1271,7 +1080,6 @@ fun StreakActionDialog(
 @Composable
 fun StreakSettingsDialog(
     widget: WidgetItem,
-    onLinkDataFile: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (WidgetItem) -> Unit
 ) {
@@ -1405,12 +1213,6 @@ fun StreakSettingsDialog(
                 )
             }
 
-            EInkButton(
-                label = "Link External JSON (Syncthing / HTTP / Push)",
-                onClick = onLinkDataFile,
-                modifier = Modifier.fillMaxWidth()
-            )
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1444,7 +1246,6 @@ fun CurrentlyReadingSettingsDialog(
     onConsumePickedCover: () -> Unit,
     onPickCoverFromGallery: () -> Unit,
     onCleanupRemovedCovers: (Collection<String>) -> Unit,
-    onLinkDataFile: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (WidgetItem) -> Unit
 ) {
@@ -1548,12 +1349,6 @@ fun CurrentlyReadingSettingsDialog(
                 )
             }
 
-            EInkButton(
-                label = "Link External JSON (Syncthing / HTTP / Push)",
-                onClick = onLinkDataFile,
-                modifier = Modifier.fillMaxWidth()
-            )
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1586,6 +1381,87 @@ fun CurrentlyReadingSettingsDialog(
                                 )
                             )
                         )
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun NewHabitOrStreakPromptDialog(
+    widgetType: WidgetType,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, targetDays: Int) -> Unit
+) {
+    val isHabit = widgetType == WidgetType.HABIT_TRACKER
+    var name by remember(widgetType) { mutableStateOf("") }
+    var targetDays by remember(widgetType) { mutableIntStateOf(if (isHabit) 28 else 30) }
+    var goalStr by remember(widgetType) { mutableStateOf("30") }
+
+    EInkDialogFrame(
+        title = if (isHabit) "New Habit" else "New Streak",
+        onDismiss = onDismiss
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                EInkText(
+                    text = if (isHabit) "Habit Name" else "Streak Name",
+                    style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold)
+                )
+                EInkTextInput(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = if (isHabit) "e.g. Daily Reading" else "e.g. Workout",
+                    singleLine = true
+                )
+            }
+
+            if (isHabit) {
+                EInkText("Heatmap Days", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(14, 21, 28, 35).forEach { days ->
+                        ChoiceChip(
+                            label = "$days d",
+                            selected = targetDays == days,
+                            onClick = { targetDays = days },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    EInkText("Goal Days", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold))
+                    EInkTextInput(
+                        value = goalStr,
+                        onValueChange = { goalStr = it.filter { ch -> ch.isDigit() }.take(4) },
+                        placeholder = "30",
+                        singleLine = true
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EInkButton(label = "Cancel", onClick = onDismiss, modifier = Modifier.weight(1f))
+                EInkButton(
+                    label = "Next",
+                    filled = true,
+                    onClick = {
+                        val finalName = name.trim().ifBlank {
+                            if (isHabit) "Daily Habit" else "Workout"
+                        }
+                        val finalGoal = if (isHabit) targetDays else (goalStr.toIntOrNull() ?: 30).coerceAtLeast(1)
+                        onConfirm(finalName, finalGoal)
                     },
                     modifier = Modifier.weight(1f)
                 )

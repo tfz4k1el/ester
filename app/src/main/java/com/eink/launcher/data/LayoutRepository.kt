@@ -2,7 +2,6 @@ package com.eink.launcher.data
 
 import android.content.Context
 import com.eink.launcher.domain.GridSolver
-import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.GridConfig
 import com.eink.launcher.model.HabitConfig
 import com.eink.launcher.model.PersistedLauncherData
@@ -11,6 +10,11 @@ import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 
 class LayoutRepository(private val context: Context) {
@@ -31,7 +35,8 @@ class LayoutRepository(private val context: Context) {
             return defaults
         }
         return runCatching {
-            val decoded = json.decodeFromString<PersistedLauncherData>(layoutFile.readText())
+            val normalizedRaw = stripRemovedWidgetTypes(layoutFile.readText())
+            val decoded = json.decodeFromString<PersistedLauncherData>(normalizedRaw)
             sanitizeAndMigrate(decoded)
         }.getOrElse {
             defaultData()
@@ -53,7 +58,27 @@ class LayoutRepository(private val context: Context) {
     fun exportJson(data: PersistedLauncherData): String = json.encodeToString(data)
 
     fun importJson(raw: String): Result<PersistedLauncherData> = runCatching {
-        sanitizeAndMigrate(json.decodeFromString<PersistedLauncherData>(raw))
+        val normalizedRaw = stripRemovedWidgetTypes(raw)
+        sanitizeAndMigrate(json.decodeFromString<PersistedLauncherData>(normalizedRaw))
+    }
+
+    private fun stripRemovedWidgetTypes(raw: String): String {
+        val root = json.parseToJsonElement(raw).jsonObject
+        val widgetsEl = root["widgets"] as? JsonArray ?: return raw
+        val supported = WidgetType.entries.map { it.name }.toSet()
+        val migratedWidgets = JsonArray(
+            widgetsEl.mapNotNull { el ->
+                val obj = (el as? JsonObject) ?: return@mapNotNull null
+                val rawType = obj["type"]?.jsonPrimitive?.content.orEmpty()
+                val mappedType = when (rawType) {
+                    "MONTH_PROGRESS" -> WidgetType.HABIT_TRACKER.name
+                    "JSON_CARD" -> return@mapNotNull null
+                    else -> if (rawType in supported) rawType else return@mapNotNull null
+                }
+                JsonObject(obj + ("type" to JsonPrimitive(mappedType)))
+            }
+        )
+        return JsonObject(root + ("widgets" to migratedWidgets)).toString()
     }
 
     private fun sanitizeAndMigrate(data: PersistedLauncherData): PersistedLauncherData {
@@ -63,18 +88,8 @@ class LayoutRepository(private val context: Context) {
             pageCount = data.grid.pageCount.coerceIn(1, 6),
             pageHeaderTitle = data.grid.pageHeaderTitle.ifBlank { "Desktop" }
         )
-        val migratedWidgets = data.widgets.map { w ->
-            if (w.type == WidgetType.READING_STREAK &&
-                w.dataSourceType == DataSourceType.INLINE_JSON &&
-                w.inlineJson.trim() == WidgetJsonTemplates.READING_ANALYTICS_SAMPLE.trim()
-            ) {
-                w.copy(dataSourceType = DataSourceType.NONE, inlineJson = "")
-            } else {
-                w
-            }
-        }
         val normalizedWidgets = GridSolver.normalizeAllWidgets(
-            widgets = migratedWidgets,
+            widgets = data.widgets,
             gridCols = safeGrid.columns,
             gridRows = safeGrid.rows,
             pageCount = safeGrid.pageCount
@@ -133,9 +148,7 @@ class LayoutRepository(private val context: Context) {
                         readingStreakConfig = ReadingStreakConfig(
                             dailyGoal = 45,
                             goalUnit = "min"
-                        ),
-                        dataSourceType = DataSourceType.NONE,
-                        inlineJson = ""
+                        )
                     ),
                     WidgetItem(
                         id = "default_habit_tracker",
@@ -157,18 +170,6 @@ class LayoutRepository(private val context: Context) {
                         rowSpan = 2,
                         type = WidgetType.MOON_PHASE,
                         title = "Moon Phase"
-                    ),
-                    WidgetItem(
-                        id = "default_json_demo",
-                        page = 1,
-                        col = 0,
-                        row = 0,
-                        colSpan = 4,
-                        rowSpan = 2,
-                        type = WidgetType.JSON_CARD,
-                        title = "Custom JSON Card",
-                        dataSourceType = DataSourceType.INLINE_JSON,
-                        inlineJson = WidgetJsonTemplates.SYSTEM_JSON_SAMPLE
                     )
                 )
             )

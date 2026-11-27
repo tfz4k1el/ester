@@ -90,7 +90,7 @@ object GridSolver {
                     row = r,
                     colSpan = colSpan,
                     rowSpan = rowSpan,
-                    type = com.eink.launcher.model.WidgetType.JSON_CARD
+                    type = com.eink.launcher.model.WidgetType.CLOCK
                 )
                 if (pageWidgets.none { overlaps(probe, it) }) {
                     return c to r

@@ -259,15 +259,6 @@ class AppRepository(private val context: Context) {
         return results
     }
 
-    fun persistReadPermission(uri: Uri) {
-        runCatching {
-            context.contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        }
-    }
-
     fun readDeviceStatus(): DeviceStatus {
         val now = LocalDateTime.now()
         val timeFmt = DateTimeFormatter.ofPattern("hh:mm a", Locale.US)

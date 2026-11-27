@@ -146,53 +146,6 @@ class WeatherRepository(private val context: Context) {
         }
     }
 
-    fun parseExternalWeatherJson(raw: String, fallbackLocation: String): WeatherData? {
-        val trimmed = raw.trim()
-        if (trimmed.isBlank()) return null
-        return runCatching {
-            val obj = json.parseToJsonElement(trimmed).jsonObject
-            val temp = obj["tempC"]?.jsonPrimitive?.doubleOrNull
-                ?: obj["temp"]?.jsonPrimitive?.doubleOrNull
-                ?: return@runCatching null
-            val high = obj["highC"]?.jsonPrimitive?.doubleOrNull
-                ?: obj["high"]?.jsonPrimitive?.doubleOrNull
-                ?: temp
-            val low = obj["lowC"]?.jsonPrimitive?.doubleOrNull
-                ?: obj["low"]?.jsonPrimitive?.doubleOrNull
-                ?: temp
-            val humidity = obj["humidityPercent"]?.jsonPrimitive?.intOrNull
-                ?: obj["humidity"]?.jsonPrimitive?.intOrNull
-                ?: 0
-            val wind = obj["windKmh"]?.jsonPrimitive?.doubleOrNull
-                ?: obj["wind"]?.jsonPrimitive?.doubleOrNull
-                ?: 0.0
-            val code = obj["weatherCode"]?.jsonPrimitive?.intOrNull
-            val condEnum = obj["condition"]?.jsonPrimitive?.content?.let { rawCond ->
-                WeatherCondition.entries.find { it.name.equals(rawCond, ignoreCase = true) }
-            }
-            val (mappedCond, mappedLabel) = if (code != null) mapWmoCode(code) else (WeatherCondition.PARTLY_CLOUDY to "Updated")
-            val finalCond = condEnum ?: mappedCond
-            val label = obj["conditionLabel"]?.jsonPrimitive?.content
-                ?: obj["subtitle"]?.jsonPrimitive?.content
-                ?: mappedLabel
-            val loc = obj["locationName"]?.jsonPrimitive?.content
-                ?: obj["title"]?.jsonPrimitive?.content
-                ?: fallbackLocation
-            WeatherData(
-                locationName = loc,
-                tempC = temp,
-                highC = high,
-                lowC = low,
-                humidityPercent = humidity,
-                windKmh = wind,
-                condition = finalCond,
-                conditionLabel = label,
-                updatedAtLabel = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")),
-                error = null
-            )
-        }.getOrNull()
-    }
-
     private fun readBoundedText(input: InputStream, maxBytes: Int = 1_048_576): String {
         return input.use { stream ->
             val buf = ByteArray(8192)

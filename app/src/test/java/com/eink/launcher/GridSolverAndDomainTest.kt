@@ -1,8 +1,6 @@
 package com.eink.launcher
 
-import com.eink.launcher.data.JsonWidgetEngine
 import com.eink.launcher.data.WeatherRepository
-import com.eink.launcher.data.WidgetJsonTemplates
 import com.eink.launcher.domain.GridSolver
 import com.eink.launcher.domain.MoonCalculator
 import com.eink.launcher.domain.PlacementResult
@@ -10,13 +8,13 @@ import com.eink.launcher.model.HabitConfig
 import com.eink.launcher.model.HabitStatus
 import com.eink.launcher.model.PersistedLauncherData
 import com.eink.launcher.model.ReadingStreakConfig
+import com.eink.launcher.model.StreakConfig
+import com.eink.launcher.model.StreakEntry
 import com.eink.launcher.model.WeatherCondition
 import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -37,7 +35,7 @@ class GridSolverAndDomainTest {
         row = row,
         colSpan = colSpan,
         rowSpan = rowSpan,
-        type = WidgetType.JSON_CARD,
+        type = WidgetType.CLOCK,
         title = id
     )
 
@@ -106,24 +104,13 @@ class GridSolverAndDomainTest {
     }
 
     @Test
-    fun `json engine parses structured templates and flat fallback objects`() {
-        val engine = JsonWidgetEngine(null)
-        val reading = engine.parseRawJson(WidgetJsonTemplates.READING_ANALYTICS_SAMPLE)
-        assertNull(reading.error)
-        assertEquals("Reading", reading.payload?.title)
-        assertEquals(35, reading.payload?.todayAmount)
-
-        val sys = engine.parseRawJson(WidgetJsonTemplates.SYSTEM_JSON_SAMPLE)
-        assertNull(sys.error)
-        assertEquals(5, sys.payload?.blocks?.size)
-
-        val flat = engine.parseRawJson("""{"cpu":"18%","mem":"1.2 GB","status":"ok"}""")
-        assertNull(flat.error)
-        assertNotNull(flat.payload)
-        assertTrue(flat.payload!!.blocks.isNotEmpty())
-
-        val bad = engine.parseRawJson("{not valid json")
-        assertNotNull(bad.error)
+    fun `streak config adjusts current days within valid range`() {
+        val cfg = StreakConfig(
+            items = listOf(StreakEntry(id = "s1", title = "Workout", currentDays = 5, targetDays = 10))
+        )
+        assertEquals(6, cfg.withAdjustedDays("s1", 1).items.first().currentDays)
+        assertEquals(0, cfg.withAdjustedDays("s1", -20).items.first().currentDays)
+        assertEquals(10, cfg.withAdjustedDays("s1", 99).items.first().currentDays)
     }
 
     @Test
@@ -178,23 +165,5 @@ class GridSolverAndDomainTest {
         assertEquals(1, loaded.widgets.size)
         assertEquals(1.0f, loaded.themeSettings.textScale)
         assertEquals(3, loaded.themeSettings.cornerRadiusDp)
-    }
-
-    @Test
-    fun `json engine parses numeric block values leniently`() {
-        val engine = JsonWidgetEngine(null)
-        val res = engine.parseRawJson(
-            """
-            {
-              "title": "Metrics",
-              "blocks": [
-                { "type": "metric", "label": "Count", "value": 42, "detail": "ok" },
-                { "type": "progress", "label": "Goal", "progress": 0.5, "caption": "50%" }
-              ]
-            }
-            """.trimIndent()
-        )
-        assertNull(res.error)
-        assertEquals("42", res.payload?.blocks?.firstOrNull()?.value)
     }
 }

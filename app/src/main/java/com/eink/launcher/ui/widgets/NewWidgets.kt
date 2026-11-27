@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import com.eink.launcher.data.BitmapHelper
 import com.eink.launcher.model.CurrentlyReadingConfig
-import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.HabitConfig
 import com.eink.launcher.model.HabitStatus
 import com.eink.launcher.model.PhotoConfig
@@ -55,7 +54,6 @@ import com.eink.launcher.model.WeatherCondition
 import com.eink.launcher.model.WeatherConfig
 import com.eink.launcher.model.WeatherData
 import com.eink.launcher.model.WeatherUnit
-import com.eink.launcher.model.WidgetDataState
 import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.ui.components.EInkText
 import com.eink.launcher.ui.theme.EInkColors
@@ -610,19 +608,11 @@ fun QuickTileIcon(type: QuickTileType, color: Color, size: Dp = 20.dp) {
 @Composable
 fun ReadingStreakWidget(
     widget: WidgetItem,
-    dataState: WidgetDataState,
     today: LocalDate = LocalDate.now(),
     isPreview: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val cfg = widget.readingStreakConfig ?: ReadingStreakConfig()
-    val payload = dataState.payload
-    val hasExternalSource = widget.dataSourceType in setOf(
-        DataSourceType.LOCAL_FILE,
-        DataSourceType.HTTP_URL,
-        DataSourceType.BROADCAST_PUSH
-    )
-    val useLinked = hasExternalSource && payload != null
     val smallShape = LocalEInkShapes.current.smallBoxCorner
 
     val streak: Int
@@ -637,12 +627,6 @@ fun ReadingStreakWidget(
         dailyGoal = 30
         unit = "min"
         bookLabel = "Dune · 64%"
-    } else if (useLinked) {
-        streak = (payload?.streak ?: 0).coerceAtLeast(0)
-        todayAmt = (payload?.todayAmount ?: payload?.completed ?: 0).coerceAtLeast(0)
-        dailyGoal = (payload?.dailyGoal ?: payload?.total ?: cfg.dailyGoal).coerceAtLeast(1)
-        unit = payload?.goalUnit ?: cfg.goalUnit
-        bookLabel = payload?.title.orEmpty()
     } else {
         streak = cfg.calculateStreak(today)
         todayAmt = cfg.todayAmount(today)
@@ -652,12 +636,11 @@ fun ReadingStreakWidget(
     }
 
     val progress = (todayAmt.toFloat() / dailyGoal.toFloat()).coerceIn(0f, 1f)
-    val weeklyValues = remember(cfg.dailyLogs, useLinked, payload?.weeklyMinutes, isPreview, today) {
-        when {
-            isPreview -> listOf(20, 45, 30, 50, 40, 25, 35)
-            useLinked && !payload?.weeklyMinutes.isNullOrEmpty() ->
-                payload!!.weeklyMinutes.takeLast(7).map { it.coerceAtLeast(0) }
-            else -> (6 downTo 0).map { i -> cfg.dailyLogs[today.minusDays(i.toLong()).toString()] ?: 0 }
+    val weeklyValues = remember(cfg.dailyLogs, isPreview, today) {
+        if (isPreview) {
+            listOf(20, 45, 30, 50, 40, 25, 35)
+        } else {
+            (6 downTo 0).map { i -> cfg.dailyLogs[today.minusDays(i.toLong()).toString()] ?: 0 }
         }
     }
     val weeklyTotal = weeklyValues.sum()
@@ -687,13 +670,7 @@ fun ReadingStreakWidget(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     EInkText(
-                        text = if (hasExternalSource && dataState.error != null) {
-                            "Data error: ${dataState.error}"
-                        } else if (bookLabel.isNotBlank()) {
-                            bookLabel
-                        } else {
-                            "Reading"
-                        },
+                        text = if (bookLabel.isNotBlank()) bookLabel else "Reading",
                         style = EInkTypography.CardTitle.copy(
                             fontSize = if (compact) 13.sp else 15.sp,
                             fontWeight = FontWeight.Medium
@@ -790,20 +767,13 @@ fun ReadingStreakWidget(
 @Composable
 fun StreakWidget(
     widget: WidgetItem,
-    dataState: WidgetDataState,
     isPreview: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val cfg = widget.streakConfig ?: StreakConfig()
-    val payload = dataState.payload
-    val hasExternalSource = widget.dataSourceType in setOf(
-        DataSourceType.LOCAL_FILE,
-        DataSourceType.HTTP_URL,
-        DataSourceType.BROADCAST_PUSH
-    )
-    val items = remember(cfg.items, hasExternalSource, payload?.streakItems, isPreview) {
-        when {
-            isPreview -> listOf(
+    val items = remember(cfg.items, isPreview) {
+        if (isPreview) {
+            listOf(
                 StreakEntry(
                     id = "p1",
                     title = "WORKOUT",
@@ -821,19 +791,8 @@ fun StreakWidget(
                     endDate = "Feb 1, 2026"
                 )
             )
-            hasExternalSource && !payload?.streakItems.isNullOrEmpty() -> {
-                payload!!.streakItems.mapIndexed { idx, s ->
-                    StreakEntry(
-                        id = "ext_$idx",
-                        title = s.title,
-                        currentDays = s.currentDays,
-                        targetDays = s.targetDays,
-                        startDate = s.startDate,
-                        endDate = s.endDate
-                    )
-                }
-            }
-            else -> cfg.items
+        } else {
+            cfg.items
         }
     }
 
@@ -877,11 +836,7 @@ fun StreakWidget(
                         drawPath(flame, color = EInkColors.Black, style = Stroke(width = 1.4.dp.toPx(), join = StrokeJoin.Round))
                     }
                     EInkText(
-                        text = if (hasExternalSource && dataState.error != null) {
-                            "Data error: ${dataState.error}"
-                        } else {
-                            "streaks"
-                        },
+                        text = "streaks",
                         style = EInkTypography.CardTitle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
                         maxLines = 1
                     )
@@ -1024,18 +979,10 @@ fun StreakWidget(
 @Composable
 fun CurrentlyReadingWidget(
     widget: WidgetItem,
-    dataState: WidgetDataState,
     isPreview: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val cfg = widget.currentlyReadingConfig ?: CurrentlyReadingConfig()
-    val payload = dataState.payload
-    val hasExternalSource = widget.dataSourceType in setOf(
-        DataSourceType.LOCAL_FILE,
-        DataSourceType.HTTP_URL,
-        DataSourceType.BROADCAST_PUSH
-    )
-    val useLinked = hasExternalSource && payload != null
 
     val title: String
     val author: String
@@ -1049,13 +996,6 @@ fun CurrentlyReadingWidget(
         timeLeft = "15 min. to read"
         progress = 0.20f
         coverPath = ""
-    } else if (useLinked) {
-        title = payload?.title?.takeIf { it.isNotBlank() } ?: cfg.bookTitle
-        author = payload?.author?.takeIf { it.isNotBlank() } ?: cfg.author
-        timeLeft = payload?.timeLeft?.takeIf { it.isNotBlank() } ?: cfg.timeLeftLabel
-        val rawProg = payload?.progress ?: (cfg.progressPercent / 100f)
-        progress = if (rawProg > 1f) (rawProg / 100f).coerceIn(0f, 1f) else rawProg.coerceIn(0f, 1f)
-        coverPath = payload?.coverPath?.takeIf { it.isNotBlank() } ?: cfg.coverImagePath
     } else {
         title = cfg.bookTitle.ifBlank { "Untitled Book" }
         author = cfg.author
@@ -1134,7 +1074,7 @@ fun CurrentlyReadingWidget(
                 verticalArrangement = Arrangement.Bottom
             ) {
                 EInkText(
-                    text = if (hasExternalSource && dataState.error != null) "Data error: ${dataState.error}" else title,
+                    text = title,
                     style = EInkTypography.CardTitle.copy(
                         fontSize = if (compact) 14.sp else 16.sp,
                         fontWeight = FontWeight.Bold

@@ -49,7 +49,6 @@ import com.eink.launcher.model.QuickTileType
 import com.eink.launcher.model.WallpaperConfig
 import com.eink.launcher.model.WallpaperScaleMode
 import com.eink.launcher.model.WeatherData
-import com.eink.launcher.model.WidgetDataState
 import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
 import com.eink.launcher.ui.components.BatteryIcon
@@ -71,8 +70,6 @@ import com.eink.launcher.ui.widgets.CalendarWidget
 import com.eink.launcher.ui.widgets.ClockWidget
 import com.eink.launcher.ui.widgets.CurrentlyReadingWidget
 import com.eink.launcher.ui.widgets.HabitTrackerWidget
-import com.eink.launcher.ui.widgets.JsonSduiWidget
-import com.eink.launcher.ui.widgets.MonthProgressWidget
 import com.eink.launcher.ui.widgets.MoonPhaseWidget
 import com.eink.launcher.ui.widgets.PhotoWidget
 import com.eink.launcher.ui.widgets.QuickTileWidget
@@ -86,7 +83,6 @@ import kotlin.math.abs
 fun DesktopScreen(
     grid: GridConfig,
     widgets: List<WidgetItem>,
-    widgetDataMap: Map<String, WidgetDataState>,
     deviceStatus: DeviceStatus,
     currentPage: Int,
     flashOverlay: Boolean,
@@ -95,7 +91,7 @@ fun DesktopScreen(
     onRefreshAll: () -> Unit,
     onOpenMenu: () -> Unit,
     onOpenAddWidget: () -> Unit,
-    onWidgetTap: (WidgetItem, WidgetDataState) -> Unit,
+    onWidgetTap: (WidgetItem) -> Unit,
     onWidgetLongPress: (WidgetItem) -> Unit,
     onOpenWifiSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -298,14 +294,13 @@ fun DesktopScreen(
                             val yOffset = (cellHeight + gap) * widget.row
                             val wWidth = cellWidth * widget.colSpan + gap * (widget.colSpan - 1)
                             val wHeight = cellHeight * widget.rowSpan + gap * (widget.rowSpan - 1)
-                            val dataState = widgetDataMap[widget.id] ?: WidgetDataState()
 
                             EInkCard(
                                 modifier = Modifier
                                     .offset(x = xOffset, y = yOffset)
                                     .size(width = wWidth, height = wHeight),
                                 transparent = widget.transparentBackground ?: transparentWidgets,
-                                onClick = { onWidgetTap(widget, dataState) },
+                                onClick = { onWidgetTap(widget) },
                                 onLongClick = { onWidgetLongPress(widget) }
                             ) {
                                 when (widget.type) {
@@ -332,23 +327,15 @@ fun DesktopScreen(
                                     }
                                     WidgetType.READING_STREAK -> ReadingStreakWidget(
                                         widget = widget,
-                                        dataState = dataState,
                                         today = today
                                     )
                                     WidgetType.STREAK -> StreakWidget(
-                                        widget = widget,
-                                        dataState = dataState
+                                        widget = widget
                                     )
                                     WidgetType.CURRENTLY_READING -> CurrentlyReadingWidget(
-                                        widget = widget,
-                                        dataState = dataState
+                                        widget = widget
                                     )
-                                    WidgetType.MONTH_PROGRESS -> MonthProgressWidget(dataState = dataState, today = today)
-                                    WidgetType.MOON_PHASE -> MoonPhaseWidget(dataState = dataState, today = today)
-                                    WidgetType.JSON_CARD -> JsonSduiWidget(
-                                        widget = widget,
-                                        dataState = dataState
-                                    )
+                                    WidgetType.MOON_PHASE -> MoonPhaseWidget(today = today)
                                     WidgetType.APP_SHORTCUT -> AppShortcutWidget(
                                         title = widget.title,
                                         packageName = widget.shortcutPackage,

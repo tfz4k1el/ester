@@ -30,20 +30,18 @@ import android.provider.Settings
 import com.eink.launcher.data.AppIconManager
 import com.eink.launcher.data.AppRepository
 import com.eink.launcher.data.DeviceImageEntry
-import com.eink.launcher.data.JsonWidgetEngine
+import com.eink.launcher.data.EsterDatabase
 import com.eink.launcher.data.LayoutRepository
-import com.eink.launcher.data.WeatherRepository
-import com.eink.launcher.data.WidgetJsonTemplates
 import com.eink.launcher.model.AppDrawerViewMode
 import com.eink.launcher.model.AppEntry
 import com.eink.launcher.model.CustomFontEntry
-import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.DeviceStatus
 import com.eink.launcher.model.GridConfig
+import com.eink.launcher.model.HabitConfig
+import com.eink.launcher.model.HabitStatus
 import com.eink.launcher.model.IconPackInfo
 import com.eink.launcher.model.LauncherThemeSettings
 import com.eink.launcher.model.PageIndicatorStyle
-import com.eink.launcher.model.PersistedLauncherData
 import com.eink.launcher.model.CurrentlyReadingConfig
 import com.eink.launcher.model.ReadingStreakConfig
 import com.eink.launcher.model.StreakConfig
@@ -51,13 +49,13 @@ import com.eink.launcher.model.StreakEntry
 import com.eink.launcher.model.WallpaperConfig
 import com.eink.launcher.model.WeatherConfig
 import com.eink.launcher.model.WeatherData
-import com.eink.launcher.model.WidgetDataState
 import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
 import com.eink.launcher.ui.dialogs.EsterMenuDialog
 import com.eink.launcher.ui.dialogs.GridSettingsDialog
 import com.eink.launcher.ui.dialogs.ImageGalleryPickerDialog
 import com.eink.launcher.ui.dialogs.LauncherSettingsDialog
+import com.eink.launcher.ui.dialogs.NewHabitOrStreakPromptDialog
 import com.eink.launcher.ui.dialogs.PhotoSettingsDialog
 import com.eink.launcher.ui.dialogs.WidgetSpanDialog
 import com.eink.launcher.ui.screens.AddWidgetScreen
@@ -101,13 +99,6 @@ class DesktopSimulationTest {
     @Test
     fun `renders default desktop matching Boox 758x1024 ratio and supports long-press row col dial`() {
         val defaultLayout = LayoutRepository.defaultData()
-        val engine = JsonWidgetEngine(composeRule.activity)
-        val initialDataMap = mutableMapOf<String, WidgetDataState>()
-        for (w in defaultLayout.widgets) {
-            if (w.inlineJson.isNotBlank()) {
-                initialDataMap[w.id] = engine.parseRawJson(w.inlineJson)
-            }
-        }
 
         var widgetsState by mutableStateOf(defaultLayout.widgets)
         var selectedForResize by mutableStateOf<WidgetItem?>(null)
@@ -117,7 +108,6 @@ class DesktopSimulationTest {
                 DesktopScreen(
                     grid = defaultLayout.grid,
                     widgets = widgetsState,
-                    widgetDataMap = initialDataMap,
                     deviceStatus = DeviceStatus(
                         timeText = "02:52 PM",
                         clock24Text = "02:52",
@@ -133,7 +123,7 @@ class DesktopSimulationTest {
                     onRefreshAll = {},
                     onOpenMenu = {},
                     onOpenAddWidget = {},
-                    onWidgetTap = { _, _ -> },
+                    onWidgetTap = {},
                     onWidgetLongPress = { selectedForResize = it },
                     onOpenWifiSettings = {}
                 )
@@ -305,23 +295,19 @@ class DesktopSimulationTest {
     }
 
     @Test
-    fun `reading streak widget uses real daily logs instead of legacy sample json`() {
+    fun `reading streak widget uses real daily logs`() {
         val today = LocalDate.of(2026, 11, 27)
         val widget = WidgetItem(
             id = "read_1",
             type = WidgetType.READING_STREAK,
-            dataSourceType = DataSourceType.NONE,
             readingStreakConfig = ReadingStreakConfig(dailyGoal = 30, goalUnit = "min")
                 .withAddedReading(15, today)
         )
-        val stalePayload = JsonWidgetEngine(composeRule.activity)
-            .parseRawJson(WidgetJsonTemplates.READING_ANALYTICS_SAMPLE)
 
         composeRule.setContent {
             EInkTheme {
                 ReadingStreakWidget(
                     widget = widget,
-                    dataState = stalePayload,
                     today = today
                 )
             }
@@ -354,45 +340,66 @@ class DesktopSimulationTest {
     }
 
     @Test
-    fun `layout repository migrates legacy reading analytics sample and sanitizes grid`() {
+    fun `layout repository migrates removed widget types and sanitizes grid`() {
         val repo = LayoutRepository(composeRule.activity)
-        val legacy = PersistedLauncherData(
-            grid = GridConfig(columns = 99, rows = 1, pageCount = 0, pageHeaderTitle = ""),
-            widgets = listOf(
-                WidgetItem(
-                    id = "default_reading_analytics",
-                    page = 5,
-                    col = 0,
-                    row = 0,
-                    colSpan = 4,
-                    rowSpan = 1,
-                    type = WidgetType.READING_STREAK,
-                    dataSourceType = DataSourceType.INLINE_JSON,
-                    inlineJson = WidgetJsonTemplates.READING_ANALYTICS_SAMPLE
-                )
-            )
-        )
-        repo.save(legacy)
-        val loaded = repo.load()
+        val legacyJson = """
+            {
+              "grid": { "columns": 99, "rows": 1, "pageCount": 0, "pageHeaderTitle": "" },
+              "widgets": [
+                { "id": "old_month", "type": "MONTH_PROGRESS", "page": 0, "col": 0, "row": 0, "colSpan": 2, "rowSpan": 2 },
+                { "id": "old_json", "type": "JSON_CARD", "page": 1, "col": 0, "row": 0, "colSpan": 4, "rowSpan": 2 },
+                { "id": "read_1", "type": "READING_STREAK", "page": 5, "col": 0, "row": 0, "colSpan": 4, "rowSpan": 1, "dataSourceType": "INLINE_JSON" }
+              ]
+            }
+        """.trimIndent()
+        val loaded = repo.importJson(legacyJson).getOrThrow()
         assertEquals(8, loaded.grid.columns)
         assertEquals(2, loaded.grid.rows)
         assertEquals(1, loaded.grid.pageCount)
         assertEquals("Desktop", loaded.grid.pageHeaderTitle)
-        assertEquals(DataSourceType.NONE, loaded.widgets.first().dataSourceType)
-        assertEquals("", loaded.widgets.first().inlineJson)
+        assertEquals(listOf(WidgetType.HABIT_TRACKER, WidgetType.READING_STREAK), loaded.widgets.map { it.type })
     }
 
     @Test
-    fun `weather repository parses external weather json`() {
-        val repo = WeatherRepository(composeRule.activity)
-        val parsed = repo.parseExternalWeatherJson(
-            """{"locationName":"Kyoto","tempC":14.2,"highC":18.0,"lowC":9.0,"humidityPercent":62,"windKmh":8.5,"weatherCode":61}""",
-            "Fallback"
+    fun `ester sqlite database persists habits streaks reading logs and restores backup`() {
+        val db = EsterDatabase(composeRule.activity, dbName = "test_source.db")
+        val today = LocalDate.of(2026, 11, 27)
+        db.saveHabit(
+            "h_1",
+            HabitConfig(habitName = "Meditation", targetDays = 21).withStatus(today, HabitStatus.DONE)
         )
-        assertNotNull(parsed)
-        assertEquals("Kyoto", parsed?.locationName)
-        assertEquals(14.2, parsed?.tempC ?: 0.0, 0.01)
-        assertEquals("Rain", parsed?.conditionLabel)
+        db.saveStreaks(
+            "s_1",
+            StreakConfig(items = listOf(StreakEntry(id = "e1", title = "Running", currentDays = 14, targetDays = 30)))
+        )
+        db.saveReadingGoal(
+            "r_1",
+            ReadingStreakConfig(dailyGoal = 45, goalUnit = "pages").withAddedReading(25, today)
+        )
+        db.saveCurrentlyReading(
+            "c_1",
+            CurrentlyReadingConfig(bookTitle = "Rashomon", author = "Akutagawa", progressPercent = 40)
+        )
+
+        val backupFile = File(composeRule.activity.cacheDir, "ester_unit_backup.db")
+        assertTrue(db.exportBackupToFile(backupFile).isSuccess)
+        db.close()
+
+        val targetDb = EsterDatabase(composeRule.activity, dbName = "test_restored.db")
+        targetDb.writableDatabase
+        assertTrue(targetDb.restoreBackupFromFile(backupFile).isSuccess)
+
+        val restoredHabit = targetDb.loadHabit("h_1")
+        assertEquals("Meditation", restoredHabit?.habitName)
+        assertEquals(HabitStatus.DONE, restoredHabit?.statusFor(today))
+        assertEquals("Running", targetDb.loadStreaks("s_1")?.items?.firstOrNull()?.title)
+        assertEquals(25, targetDb.loadReadingGoal("r_1")?.todayAmount(today))
+        assertEquals("Rashomon", targetDb.loadCurrentlyReading("c_1")?.bookTitle)
+
+        targetDb.close()
+        backupFile.delete()
+        composeRule.activity.deleteDatabase("test_source.db")
+        composeRule.activity.deleteDatabase("test_restored.db")
     }
 
     @Test
@@ -498,7 +505,6 @@ class DesktopSimulationTest {
                     DesktopScreen(
                         grid = GridConfig(pageCount = 1),
                         widgets = emptyList(),
-                        widgetDataMap = emptyMap(),
                         deviceStatus = DeviceStatus(),
                         currentPage = 0,
                         flashOverlay = false,
@@ -507,7 +513,7 @@ class DesktopSimulationTest {
                         onRefreshAll = {},
                         onOpenMenu = {},
                         onOpenAddWidget = { desktopTapped = true },
-                        onWidgetTap = { _, _ -> desktopTapped = true },
+                        onWidgetTap = { desktopTapped = true },
                         onWidgetLongPress = {},
                         onOpenWifiSettings = {}
                     )
@@ -700,7 +706,6 @@ class DesktopSimulationTest {
                 DesktopScreen(
                     grid = GridConfig(showCustomStatusBar = false, pageCount = 1),
                     widgets = emptyList(),
-                    widgetDataMap = emptyMap(),
                     deviceStatus = DeviceStatus(timeText = "09:41 AM", batteryPercent = 85),
                     currentPage = 0,
                     flashOverlay = false,
@@ -710,7 +715,7 @@ class DesktopSimulationTest {
                     onRefreshAll = {},
                     onOpenMenu = {},
                     onOpenAddWidget = {},
-                    onWidgetTap = { _, _ -> },
+                    onWidgetTap = {},
                     onWidgetLongPress = {},
                     onOpenWifiSettings = {},
                     onSwipeDown = { _ -> swipeDownTriggered = true }
@@ -770,7 +775,7 @@ class DesktopSimulationTest {
         composeRule.setContent {
             EInkTheme {
                 Box(Modifier.fillMaxSize()) {
-                    StreakWidget(widget = streakWidget, dataState = WidgetDataState())
+                    StreakWidget(widget = streakWidget)
                 }
             }
         }
@@ -796,7 +801,7 @@ class DesktopSimulationTest {
         )
         composeRule.setContent {
             EInkTheme {
-                CurrentlyReadingWidget(widget = bookWidget, dataState = WidgetDataState())
+                CurrentlyReadingWidget(widget = bookWidget)
             }
         }
         composeRule.waitForIdle()
@@ -805,5 +810,29 @@ class DesktopSimulationTest {
         composeRule.onNodeWithText("15 min. to read").assertIsDisplayed()
         composeRule.onNodeWithText("20 %").assertIsDisplayed()
         composeRule.onNodeWithText("Read").assertDoesNotExist()
+    }
+
+    @Test
+    fun `new habit prompt asks name and confirms input`() {
+        var submittedName = ""
+        var submittedGoal = 0
+        composeRule.setContent {
+            EInkTheme {
+                NewHabitOrStreakPromptDialog(
+                    widgetType = WidgetType.HABIT_TRACKER,
+                    onDismiss = {},
+                    onConfirm = { name, goal ->
+                        submittedName = name
+                        submittedGoal = goal
+                    }
+                )
+            }
+        }
+        composeRule.onNode(hasSetTextAction()).performTextInput("Morning Walk")
+        composeRule.onNodeWithText("21 d").performClick()
+        composeRule.onNodeWithText("Next").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Morning Walk", submittedName)
+        assertEquals(21, submittedGoal)
     }
 }

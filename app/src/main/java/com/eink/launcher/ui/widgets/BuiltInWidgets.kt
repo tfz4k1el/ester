@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import com.eink.launcher.domain.MoonCalculator
 import com.eink.launcher.model.DeviceStatus
-import com.eink.launcher.model.WidgetDataState
 import com.eink.launcher.ui.components.EInkText
 import com.eink.launcher.ui.theme.EInkColors
 import com.eink.launcher.ui.theme.EInkTypography
@@ -215,107 +214,17 @@ fun EInkProgressBar(progress: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun MonthProgressWidget(
-    dataState: WidgetDataState,
-    today: LocalDate = LocalDate.now(),
-    modifier: Modifier = Modifier
-) {
-    val ym = remember(today) { YearMonth.from(today) }
-    val payload = dataState.payload
-    val smallShape = LocalEInkShapes.current.smallBoxCorner
-
-    val total = (payload?.total ?: ym.lengthOfMonth()).coerceIn(1, 60)
-    val completed = (payload?.completed ?: today.dayOfMonth).coerceIn(0, total)
-    val label = payload?.label ?: "Month ${today.monthValue}"
-    val pct = ((completed.toFloat() / total.toFloat()) * 100f).roundToInt()
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(12.dp)
-    ) {
-        val cols = if (total <= 31) 7 else 10
-        val rows = ceil(total.toDouble() / cols).toInt().coerceAtLeast(1)
-        val cellGap = 5.dp
-        val availW = (this@BoxWithConstraints.maxWidth - cellGap * (cols - 1)).coerceAtLeast(24.dp)
-        val availH = (this@BoxWithConstraints.maxHeight - 38.dp - cellGap * (rows - 1)).coerceAtLeast(24.dp)
-        val boxSize = min(availW / cols, availH / rows).coerceIn(8.dp, 24.dp)
-
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                EInkText(
-                    text = if (dataState.error != null) "Source error" else label,
-                    style = EInkTypography.CardTitle.copy(
-                        fontSize = if (this@BoxWithConstraints.maxWidth < 160.dp) 13.sp else 16.sp,
-                        fontWeight = FontWeight.Normal
-                    ),
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(6.dp))
-                EInkText(
-                    text = "$pct%",
-                    style = EInkTypography.CardTitle.copy(
-                        fontSize = if (this@BoxWithConstraints.maxWidth < 160.dp) 13.sp else 16.sp,
-                        fontWeight = FontWeight.Normal
-                    ),
-                    maxLines = 1
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(cellGap)) {
-                    for (r in 0 until rows) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(cellGap)) {
-                            for (c in 0 until cols) {
-                                val idx = r * cols + c
-                                if (idx < total) {
-                                    val filled = idx < completed
-                                    Box(
-                                        modifier = Modifier
-                                            .size(boxSize)
-                                            .clip(smallShape)
-                                            .background(if (filled) EInkColors.Black else EInkColors.White)
-                                            .border(1.2.dp, EInkColors.Black, smallShape)
-                                    )
-                                } else {
-                                    Spacer(modifier = Modifier.size(boxSize))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun MoonPhaseWidget(
-    dataState: WidgetDataState,
     today: LocalDate = LocalDate.now(),
     modifier: Modifier = Modifier
 ) {
     val computed = remember(today) { MoonCalculator.calculate(today) }
-    val payload = dataState.payload
 
-    val dateLabel = payload?.dateLabel ?: today.format(DateTimeFormatter.ofPattern("MM-dd", Locale.US))
-    val phaseName = dataState.error ?: payload?.phaseName ?: computed.phaseName
-    val cycleFraction = payload?.phaseFraction ?: computed.cycleFraction
-    val moonrise = payload?.moonrise ?: computed.moonrise
-    val moonset = payload?.moonset ?: computed.moonset
+    val dateLabel = today.format(DateTimeFormatter.ofPattern("MM-dd", Locale.US))
+    val phaseName = computed.phaseName
+    val cycleFraction = computed.cycleFraction
+    val moonrise = computed.moonrise
+    val moonset = computed.moonset
 
     BoxWithConstraints(
         modifier = modifier

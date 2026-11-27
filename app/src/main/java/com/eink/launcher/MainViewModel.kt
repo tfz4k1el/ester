@@ -9,22 +9,19 @@ import androidx.lifecycle.viewModelScope
 import com.eink.launcher.data.AppIconManager
 import com.eink.launcher.data.AppRepository
 import com.eink.launcher.data.DeviceImageEntry
+import com.eink.launcher.data.EsterDatabase
 import com.eink.launcher.data.GeoCityResult
 import com.eink.launcher.data.InstalledWidgetProvider
-import com.eink.launcher.data.JsonWidgetEngine
 import com.eink.launcher.data.LayoutRepository
 import com.eink.launcher.data.QuickTileHelper
 import com.eink.launcher.data.WeatherRepository
 import com.eink.launcher.data.WidgetHostManager
-import com.eink.launcher.data.WidgetJsonTemplates
-import com.eink.launcher.data.WidgetPushBus
 import com.eink.launcher.domain.GridSolver
 import com.eink.launcher.domain.PlacementResult
 import com.eink.launcher.model.AppDrawerViewMode
 import com.eink.launcher.model.AppEntry
 import com.eink.launcher.model.CurrentlyReadingConfig
 import com.eink.launcher.model.CustomFontEntry
-import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.DeviceStatus
 import com.eink.launcher.model.GridConfig
 import com.eink.launcher.model.HabitConfig
@@ -39,10 +36,10 @@ import com.eink.launcher.model.QuickTileStatus
 import com.eink.launcher.model.QuickTileType
 import com.eink.launcher.model.ReadingStreakConfig
 import com.eink.launcher.model.StreakConfig
+import com.eink.launcher.model.StreakEntry
 import com.eink.launcher.model.WallpaperConfig
 import com.eink.launcher.model.WeatherConfig
 import com.eink.launcher.model.WeatherData
-import com.eink.launcher.model.WidgetDataState
 import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
 import kotlinx.coroutines.Dispatchers
@@ -64,11 +61,6 @@ import java.util.UUID
 data class PickedPhotoResult(
     val widgetId: String,
     val filePath: String
-)
-
-data class PickedFileResult(
-    val widgetId: String,
-    val uriString: String
 )
 
 sealed class ImagePickerTarget {
@@ -100,24 +92,24 @@ data class LauncherUiState(
     val androidProviders: List<InstalledWidgetProvider> = emptyList(),
     val iconPacks: List<IconPackInfo> = emptyList(),
     val isDefaultHome: Boolean = false,
-    val widgetDataMap: Map<String, WidgetDataState> = emptyMap(),
     val weatherDataMap: Map<String, WeatherData> = emptyMap(),
     val quickTileStatusMap: Map<QuickTileType, QuickTileStatus> = emptyMap(),
     val flashOverlay: Boolean = false,
     val statusMessage: String? = null,
-    val statusActionAccessibility: Boolean = false
+    val statusActionAccessibility: Boolean = false,
+    val dbSummary: String = ""
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val layoutRepo = LayoutRepository(application)
-    val jsonEngine = JsonWidgetEngine(application)
+    val db = EsterDatabase(application)
     val appRepo = AppRepository(application)
     val hostManager = WidgetHostManager(application)
     val iconManager = AppIconManager(application)
     val weatherRepo = WeatherRepository(application)
 
-    private val _uiState = MutableStateFlow(LauncherUiState(layout = layoutRepo.load()))
+    private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
 
     private val _pendingBind = MutableStateFlow<PendingAndroidBind?>(null)
@@ -128,9 +120,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _pickedPhotoEvent = MutableStateFlow<PickedPhotoResult?>(null)
     val pickedPhotoEvent: StateFlow<PickedPhotoResult?> = _pickedPhotoEvent.asStateFlow()
-
-    private val _pickedFileEvent = MutableStateFlow<PickedFileResult?>(null)
-    val pickedFileEvent: StateFlow<PickedFileResult?> = _pickedFileEvent.asStateFlow()
 
     private val _showWallpaperAndGrid = MutableStateFlow(false)
     val showWallpaperAndGrid: StateFlow<Boolean> = _showWallpaperAndGrid.asStateFlow()
@@ -147,12 +136,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _deviceImages = MutableStateFlow<List<DeviceImageEntry>>(emptyList())
     val deviceImages: StateFlow<List<DeviceImageEntry>> = _deviceImages.asStateFlow()
 
-    var activePickerWidgetId: String? = null
     private var refreshAllJob: Job? = null
     private var reloadAppsJob: Job? = null
 
     init {
-        val activeAndroidIds = _uiState.value.layout.widgets
+        val rawLayout = layoutRepo.load()
+        val hydratedWidgets = db.hydrateWidgets(rawLayout.widgets, preferDatabaseValues = true)
+        val initialLayout = rawLayout.copy(widgets = hydratedWidgets)
+        if (initialLayout != rawLayout) {
+            layoutRepo.save(initialLayout)
+        }
+        _uiState.update {
+            it.copy(
+                layout = initialLayout,
+                dbSummary = db.statsSummary()
+            )
+        }
+
+        val activeAndroidIds = initialLayout.widgets
             .filter { it.type == WidgetType.ANDROID_WIDGET && it.appWidgetId >= 0 }
             .map { it.appWidgetId }
             .toSet()
@@ -160,22 +161,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshStatus()
         reloadAppsAndProviders()
         loadCachedWeather()
-        viewModelScope.launch {
-            WidgetPushBus.updates.collect { widgetId ->
-                val widget = _uiState.value.layout.widgets.find { it.id == widgetId } ?: return@collect
-                val updated = jsonEngine.loadWidgetData(widget)
-                _uiState.update { state ->
-                    state.copy(widgetDataMap = state.widgetDataMap + (widgetId to updated))
-                }
-                if (widget.type == WidgetType.WEATHER) {
-                    val cfg = widget.weatherConfig ?: WeatherConfig()
-                    val parsedWeather = parseExternalWeatherData(updated, cfg)
-                    _uiState.update { state ->
-                        state.copy(weatherDataMap = state.weatherDataMap + (widgetId to parsedWeather))
-                    }
-                }
-            }
-        }
     }
 
     fun startWidgetHost() = hostManager.startListening()
@@ -239,30 +224,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val widgets = _uiState.value.layout.widgets
             val validIds = widgets.map { it.id }.toSet()
 
-            val loadedDataPairs = coroutineScope {
-                widgets.filter { it.dataSourceType != DataSourceType.NONE }
-                    .map { w -> async(Dispatchers.IO) { w.id to jsonEngine.loadWidgetData(w) } }
-                    .awaitAll()
-            }
-            val loadedDataMap = loadedDataPairs.toMap()
-
-            _uiState.update { state ->
-                val filteredExisting = state.widgetDataMap.filterKeys { it in validIds }
-                state.copy(widgetDataMap = filteredExisting + loadedDataMap)
-            }
-
             val weatherResults = coroutineScope {
                 widgets.filter { it.type == WidgetType.WEATHER }
                     .map { w ->
                         async(Dispatchers.IO) {
                             val cfg = w.weatherConfig ?: WeatherConfig()
-                            val weather = if (w.dataSourceType in EXTERNAL_DATA_SOURCES) {
-                                val dataState = loadedDataMap[w.id] ?: jsonEngine.loadWidgetData(w)
-                                parseExternalWeatherData(dataState, cfg)
-                            } else {
-                                weatherRepo.fetchWeather(w.id, cfg)
-                            }
-                            w.id to weather
+                            w.id to weatherRepo.fetchWeather(w.id, cfg)
                         }
                     }
                     .awaitAll()
@@ -277,34 +244,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshSingleWidget(widget: WidgetItem) {
         viewModelScope.launch {
-            var dataState: WidgetDataState? = null
-            if (widget.dataSourceType != DataSourceType.NONE) {
-                val loaded = jsonEngine.loadWidgetData(widget)
-                dataState = loaded
-                _uiState.update { it.copy(widgetDataMap = it.widgetDataMap + (widget.id to loaded)) }
-            }
             if (widget.type == WidgetType.WEATHER) {
                 val cfg = widget.weatherConfig ?: WeatherConfig()
-                val weather = if (widget.dataSourceType in EXTERNAL_DATA_SOURCES) {
-                    val ds = dataState ?: jsonEngine.loadWidgetData(widget)
-                    parseExternalWeatherData(ds, cfg)
-                } else {
-                    weatherRepo.fetchWeather(widget.id, cfg)
-                }
+                val weather = weatherRepo.fetchWeather(widget.id, cfg)
                 _uiState.update { it.copy(weatherDataMap = it.weatherDataMap + (widget.id to weather)) }
             }
             if (widget.type == WidgetType.QUICK_TILE) {
                 refreshStatus()
             }
         }
-    }
-
-    private fun parseExternalWeatherData(dataState: WidgetDataState, cfg: WeatherConfig): WeatherData {
-        if (dataState.error != null) {
-            return WeatherData(locationName = cfg.locationName, error = dataState.error)
-        }
-        return weatherRepo.parseExternalWeatherJson(dataState.rawJson, cfg.locationName)
-            ?: WeatherData(locationName = cfg.locationName, error = "Invalid weather JSON")
     }
 
     fun setPage(page: Int) {
@@ -342,6 +290,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currentLayout.widgets + res.item
                 }
                 saveLayout(currentLayout.copy(widgets = newWidgets))
+                db.persistWidget(res.item)
+                refreshDbSummary()
                 setPage(res.item.page)
                 refreshSingleWidget(res.item)
             }
@@ -358,6 +308,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (currentLayout.widgets.none { it.id == updated.id }) return
         val newWidgets = currentLayout.widgets.map { if (it.id == updated.id) updated else it }
         saveLayout(currentLayout.copy(widgets = newWidgets))
+        db.persistWidget(updated)
+        refreshDbSummary()
         refreshSingleWidget(updated)
     }
 
@@ -368,10 +320,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentLayout = _uiState.value.layout
         val newWidgets = currentLayout.widgets.filterNot { it.id == widget.id }
         saveLayout(currentLayout.copy(widgets = newWidgets))
+        db.deleteWidgetData(widget.id)
+        refreshDbSummary()
         cleanupUnusedPhotoFiles(newWidgets)
     }
 
-    fun prepareDraftBuiltInWidget(type: WidgetType): WidgetItem? {
+    fun prepareDraftBuiltInWidget(
+        type: WidgetType,
+        customName: String? = null,
+        customTargetDays: Int? = null
+    ): WidgetItem? {
         val layout = _uiState.value.layout
         val spanC = type.defaultColSpan.coerceAtMost(layout.grid.columns)
         val spanR = type.defaultRowSpan.coerceAtMost(layout.grid.rows)
@@ -403,10 +361,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return null
         }
 
-        val (dsType, sampleJson) = when (type) {
-            WidgetType.JSON_CARD -> DataSourceType.INLINE_JSON to WidgetJsonTemplates.MINIMAL_CARD_SAMPLE
-            else -> DataSourceType.NONE to ""
-        }
+        val today = LocalDate.now()
+        val resolvedTitle = customName?.trim()?.takeIf { it.isNotBlank() } ?: type.displayName
+        val resolvedHabitCfg = if (type == WidgetType.HABIT_TRACKER) {
+            val habitName = customName?.trim()?.takeIf { it.isNotBlank() } ?: "Daily Habit"
+            val days = (customTargetDays ?: 28).coerceIn(7, 35)
+            HabitConfig(habitName = habitName, targetDays = days)
+        } else null
+        val resolvedStreakCfg = if (type == WidgetType.STREAK) {
+            val streakTitle = customName?.trim()?.takeIf { it.isNotBlank() } ?: "Workout"
+            val days = (customTargetDays ?: 30).coerceAtLeast(1)
+            StreakConfig(
+                items = listOf(
+                    StreakEntry(
+                        id = "s_${UUID.randomUUID().toString().take(6)}",
+                        title = streakTitle,
+                        currentDays = 0,
+                        targetDays = days,
+                        startDate = today.toString(),
+                        endDate = today.plusDays(days.toLong()).toString()
+                    )
+                )
+            )
+        } else null
+
         val draft = WidgetItem(
             id = "w_${UUID.randomUUID().toString().take(8)}",
             page = slot.first,
@@ -415,15 +393,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             colSpan = effectiveSpanC,
             rowSpan = effectiveSpanR,
             type = type,
-            title = type.displayName,
-            dataSourceType = dsType,
-            inlineJson = sampleJson,
+            title = resolvedTitle,
             weatherConfig = if (type == WidgetType.WEATHER) WeatherConfig() else null,
             photoConfig = if (type == WidgetType.PHOTO) PhotoConfig() else null,
-            habitConfig = if (type == WidgetType.HABIT_TRACKER) HabitConfig() else null,
+            habitConfig = resolvedHabitCfg,
             quickTileConfig = if (type == WidgetType.QUICK_TILE) QuickTileConfig() else null,
             readingStreakConfig = if (type == WidgetType.READING_STREAK) ReadingStreakConfig() else null,
-            streakConfig = if (type == WidgetType.STREAK) StreakConfig() else null,
+            streakConfig = resolvedStreakCfg,
             currentlyReadingConfig = if (type == WidgetType.CURRENTLY_READING) CurrentlyReadingConfig() else null
         )
         _pendingNewPlacement.value = draft
@@ -737,13 +713,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _pickedPhotoEvent.value = null
     }
 
-    fun handlePickedStorageUri(widgetId: String, uri: Uri) {
-        appRepo.persistReadPermission(uri)
-        _pickedFileEvent.value = PickedFileResult(widgetId, uri.toString())
+    fun exportDatabaseBackup(uri: Uri) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { db.exportBackup(uri) }
+            res.onSuccess {
+                showMessage("SQLite database backup saved")
+            }.onFailure { err ->
+                showMessage("Backup failed: ${err.message ?: "error"}")
+            }
+        }
     }
 
-    fun consumePickedFileEvent() {
-        _pickedFileEvent.value = null
+    fun restoreDatabaseBackup(uri: Uri) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { db.restoreBackup(uri) }
+            res.onSuccess {
+                val current = _uiState.value.layout
+                val refreshed = db.hydrateWidgets(current.widgets, preferDatabaseValues = true)
+                saveLayout(current.copy(widgets = refreshed))
+                refreshDbSummary()
+                showMessage("Database backup restored")
+            }.onFailure { err ->
+                showMessage("Restore failed: ${err.message ?: "invalid file"}")
+            }
+        }
+    }
+
+    private fun refreshDbSummary() {
+        _uiState.update { it.copy(dbSummary = db.statsSummary()) }
     }
 
     fun deleteTempFiles(paths: Collection<String>) {
@@ -857,13 +854,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { File(current.wallpaper.imagePath).delete() }
         }
         val defaults = layoutRepo.resetToDefault()
-        cleanupUnusedPhotoFiles(defaults.widgets)
+        for (w in current.widgets) {
+            db.deleteWidgetData(w.id)
+        }
+        val hydratedDefaults = defaults.copy(
+            widgets = db.hydrateWidgets(defaults.widgets, preferDatabaseValues = false)
+        )
+        layoutRepo.save(hydratedDefaults)
+        cleanupUnusedPhotoFiles(hydratedDefaults.widgets)
         _uiState.update {
             it.copy(
-                layout = defaults,
+                layout = hydratedDefaults,
                 currentPage = 0,
-                widgetDataMap = emptyMap(),
-                weatherDataMap = emptyMap()
+                weatherDataMap = emptyMap(),
+                dbSummary = db.statsSummary()
             )
         }
         refreshAllWidgetData()
@@ -883,7 +887,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun handleStandardWidgetTap(widget: WidgetItem, dataState: WidgetDataState) {
+    fun handleStandardWidgetTap(widget: WidgetItem) {
         when (widget.type) {
             WidgetType.APP_SHORTCUT -> {
                 if (widget.shortcutPackage.isNotBlank()) {
@@ -897,22 +901,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshStatus()
             }
             WidgetType.WEATHER -> refreshSingleWidget(widget)
-            else -> handlePayloadTapAction(widget, dataState)
-        }
-    }
-
-    private fun handlePayloadTapAction(widget: WidgetItem, dataState: WidgetDataState) {
-        val tap = dataState.payload?.tapAction ?: return
-        when (tap.type.lowercase()) {
-            "launch_app" -> tap.packageName?.takeIf { it.isNotBlank() }?.let { launchAppWithFeedback(it) }
-            "open_url" -> tap.url?.takeIf { it.isNotBlank() }?.let { url ->
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                }
-                runCatching { getApplication<Application>().startActivity(intent) }
-                    .onFailure { showMessage("Cannot open link: $url") }
-            }
-            "refresh" -> refreshSingleWidget(widget)
+            else -> Unit
         }
     }
 
@@ -927,13 +916,5 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun saveLayout(data: PersistedLauncherData) {
         layoutRepo.save(data)
         _uiState.update { it.copy(layout = data) }
-    }
-
-    companion object {
-        private val EXTERNAL_DATA_SOURCES = setOf(
-            DataSourceType.LOCAL_FILE,
-            DataSourceType.HTTP_URL,
-            DataSourceType.BROADCAST_PUSH
-        )
     }
 }

@@ -45,13 +45,13 @@ import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
 import com.eink.launcher.ui.components.EInkText
 import com.eink.launcher.ui.dialogs.CurrentlyReadingSettingsDialog
-import com.eink.launcher.ui.dialogs.DataFileLinkDialog
 import com.eink.launcher.ui.dialogs.EsterMenuDialog
 import com.eink.launcher.ui.dialogs.GridSettingsDialog
 import com.eink.launcher.ui.dialogs.HabitCheckInDialog
 import com.eink.launcher.ui.dialogs.HabitSettingsDialog
 import com.eink.launcher.ui.dialogs.ImageGalleryPickerDialog
 import com.eink.launcher.ui.dialogs.LauncherSettingsDialog
+import com.eink.launcher.ui.dialogs.NewHabitOrStreakPromptDialog
 import com.eink.launcher.ui.dialogs.PhotoSettingsDialog
 import com.eink.launcher.ui.dialogs.QuickTileSettingsDialog
 import com.eink.launcher.ui.dialogs.ReadingStreakActionDialog
@@ -121,12 +121,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val storageFilePickerLauncher = registerForActivityResult(
+    private val backupExportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportDatabaseBackup(uri)
+        }
+    }
+
+    private val backupRestoreLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        val id = viewModel.activePickerWidgetId
-        if (uri != null && id != null) {
-            viewModel.handlePickedStorageUri(id, uri)
+        if (uri != null) {
+            viewModel.restoreDatabaseBackup(uri)
         }
     }
 
@@ -172,7 +179,6 @@ class MainActivity : ComponentActivity() {
             val pendingBind by viewModel.pendingBind.collectAsState()
             val pendingNewPlacement by viewModel.pendingNewPlacement.collectAsState()
             val pickedPhotoEvent by viewModel.pickedPhotoEvent.collectAsState()
-            val pickedFileEvent by viewModel.pickedFileEvent.collectAsState()
             val showWallpaperAndGrid by viewModel.showWallpaperAndGrid.collectAsState()
             val configuringWidgetId by viewModel.configuringWidgetId.collectAsState()
             val showGalleryPicker by viewModel.showGalleryPicker.collectAsState()
@@ -184,8 +190,8 @@ class MainActivity : ComponentActivity() {
                 var showLauncherSettings by rememberSaveable { mutableStateOf(false) }
                 var showAddWidgets by rememberSaveable { mutableStateOf(false) }
 
+                var pendingNamePromptType by remember { mutableStateOf<WidgetType?>(null) }
                 var editingPlacementWidget by remember { mutableStateOf<WidgetItem?>(null) }
-                var widgetToLinkFile by remember { mutableStateOf<WidgetItem?>(null) }
                 var habitCheckInWidgetId by remember { mutableStateOf<String?>(null) }
                 var streakActionWidgetId by remember { mutableStateOf<String?>(null) }
                 var customStreakActionWidgetId by remember { mutableStateOf<String?>(null) }
@@ -198,10 +204,10 @@ class MainActivity : ComponentActivity() {
                     showAddWidgets ||
                     showWallpaperAndGrid ||
                     showGalleryPicker ||
+                    pendingNamePromptType != null ||
                     pendingNewPlacement != null ||
                     editingPlacementWidget != null ||
                     widgetToConfigure != null ||
-                    widgetToLinkFile != null ||
                     habitCheckInWidgetId != null ||
                     streakActionWidgetId != null ||
                     customStreakActionWidgetId != null
@@ -245,7 +251,6 @@ class MainActivity : ComponentActivity() {
                     DesktopScreen(
                         grid = state.layout.grid,
                         widgets = state.layout.widgets,
-                        widgetDataMap = state.widgetDataMap,
                         weatherDataMap = state.weatherDataMap,
                         quickTileStatusMap = state.quickTileStatusMap,
                         wallpaper = state.layout.wallpaper,
@@ -280,7 +285,7 @@ class MainActivity : ComponentActivity() {
                             viewModel.reloadAppsAndProviders()
                             showAddWidgets = true
                         },
-                        onWidgetTap = { widget, dataState ->
+                        onWidgetTap = { widget ->
                             when (widget.type) {
                                 WidgetType.PHOTO -> {
                                     if (!viewModel.cyclePhotoWidget(widget)) {
@@ -291,7 +296,7 @@ class MainActivity : ComponentActivity() {
                                 WidgetType.READING_STREAK -> streakActionWidgetId = widget.id
                                 WidgetType.STREAK -> customStreakActionWidgetId = widget.id
                                 WidgetType.CURRENTLY_READING -> viewModel.setConfiguringWidgetId(widget.id)
-                                else -> viewModel.handleStandardWidgetTap(widget, dataState)
+                                else -> viewModel.handleStandardWidgetTap(widget)
                             }
                         },
                         onWidgetLongPress = { widget ->
@@ -375,6 +380,13 @@ class MainActivity : ComponentActivity() {
                             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                             runCatching { startActivity(intent) }
                         },
+                        dbSummary = state.dbSummary,
+                        onBackupDatabase = {
+                            backupExportLauncher.launch("ester_backup_${LocalDate.now()}.db")
+                        },
+                        onRestoreDatabase = {
+                            backupRestoreLauncher.launch(arrayOf("application/octet-stream", "application/x-sqlite3", "*/*"))
+                        },
                         onSave = { newTitle, newIndicatorStyle, newShowStatusBar, newTheme ->
                             viewModel.updateLauncherSettings(newTitle, newIndicatorStyle, newShowStatusBar, newTheme)
                             showLauncherSettings = false
@@ -401,7 +413,11 @@ class MainActivity : ComponentActivity() {
                         onDismiss = { showAddWidgets = false },
                         onSelectBuiltIn = { type ->
                             showAddWidgets = false
-                            viewModel.prepareDraftBuiltInWidget(type)
+                            if (type == WidgetType.HABIT_TRACKER || type == WidgetType.STREAK) {
+                                pendingNamePromptType = type
+                            } else {
+                                viewModel.prepareDraftBuiltInWidget(type)
+                            }
                         },
                         onSelectShortcut = { app ->
                             showAddWidgets = false
@@ -433,6 +449,22 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                val promptType = pendingNamePromptType
+                if (promptType != null) {
+                    NewHabitOrStreakPromptDialog(
+                        widgetType = promptType,
+                        onDismiss = { pendingNamePromptType = null },
+                        onConfirm = { customName, customTarget ->
+                            pendingNamePromptType = null
+                            viewModel.prepareDraftBuiltInWidget(
+                                type = promptType,
+                                customName = customName,
+                                customTargetDays = customTarget
+                            )
+                        }
+                    )
+                }
+
                 // Placement dialog handles BOTH newly added drafts and long-pressed existing widgets
                 val activePlacement = pendingNewPlacement ?: editingPlacementWidget
                 val isAddingNew = pendingNewPlacement != null
@@ -460,16 +492,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onOpenWidgetSettings = { target ->
                             editingPlacementWidget = null
-                            if (target.type in setOf(
-                                    WidgetType.JSON_CARD,
-                                    WidgetType.MONTH_PROGRESS,
-                                    WidgetType.MOON_PHASE
-                                )
-                            ) {
-                                widgetToLinkFile = target
-                            } else {
-                                viewModel.setConfiguringWidgetId(target.id)
-                            }
+                            viewModel.setConfiguringWidgetId(target.id)
                         },
                         onConfigureAndroidWidget = { target ->
                             if (isAddingNew) {
@@ -508,10 +531,6 @@ class MainActivity : ComponentActivity() {
                         WidgetType.WEATHER -> WeatherSettingsDialog(
                             widget = cfgTarget,
                             onSearchCity = { q -> viewModel.searchWeatherCity(q) },
-                            onLinkDataFile = {
-                                viewModel.setConfiguringWidgetId(null)
-                                widgetToLinkFile = cfgTarget
-                            },
                             onDismiss = { viewModel.setConfiguringWidgetId(null) },
                             onSave = saveConfig
                         )
@@ -539,19 +558,11 @@ class MainActivity : ComponentActivity() {
                         WidgetType.READING_STREAK -> ReadingStreakSettingsDialog(
                             widget = cfgTarget,
                             installedApps = state.apps,
-                            onLinkDataFile = {
-                                viewModel.setConfiguringWidgetId(null)
-                                widgetToLinkFile = cfgTarget
-                            },
                             onDismiss = { viewModel.setConfiguringWidgetId(null) },
                             onSave = saveConfig
                         )
                         WidgetType.STREAK -> StreakSettingsDialog(
                             widget = cfgTarget,
-                            onLinkDataFile = {
-                                viewModel.setConfiguringWidgetId(null)
-                                widgetToLinkFile = cfgTarget
-                            },
                             onDismiss = { viewModel.setConfiguringWidgetId(null) },
                             onSave = saveConfig
                         )
@@ -563,45 +574,11 @@ class MainActivity : ComponentActivity() {
                                 beginImagePick(ImagePickerTarget.BookCover(cfgTarget.id))
                             },
                             onCleanupRemovedCovers = { removed -> viewModel.deleteTempFiles(removed) },
-                            onLinkDataFile = {
-                                viewModel.setConfiguringWidgetId(null)
-                                widgetToLinkFile = cfgTarget
-                            },
                             onDismiss = { viewModel.setConfiguringWidgetId(null) },
                             onSave = saveConfig
                         )
-                        else -> DataFileLinkDialog(
-                            widget = cfgTarget,
-                            availableStorageFiles = viewModel.jsonEngine.listAvailableStorageFiles(),
-                            pickedFileUri = pickedFileEvent?.takeIf { it.widgetId == cfgTarget.id }?.uriString,
-                            onConsumePickedFile = { viewModel.consumePickedFileEvent() },
-                            onBrowseStorageFile = {
-                                viewModel.activePickerWidgetId = cfgTarget.id
-                                storageFilePickerLauncher.launch(arrayOf("*/*"))
-                            },
-                            onDismiss = { viewModel.setConfiguringWidgetId(null) },
-                            onSave = saveConfig
-                        )
+                        else -> viewModel.setConfiguringWidgetId(null)
                     }
-                }
-
-                val linkTarget = widgetToLinkFile
-                if (linkTarget != null) {
-                    DataFileLinkDialog(
-                        widget = linkTarget,
-                        availableStorageFiles = viewModel.jsonEngine.listAvailableStorageFiles(),
-                        pickedFileUri = pickedFileEvent?.takeIf { it.widgetId == linkTarget.id }?.uriString,
-                        onConsumePickedFile = { viewModel.consumePickedFileEvent() },
-                        onBrowseStorageFile = {
-                            viewModel.activePickerWidgetId = linkTarget.id
-                            storageFilePickerLauncher.launch(arrayOf("*/*"))
-                        },
-                        onDismiss = { widgetToLinkFile = null },
-                        onSave = { updated ->
-                            viewModel.updateWidgetConfig(updated)
-                            widgetToLinkFile = null
-                        }
-                    )
                 }
 
                 val habitWidget = habitCheckInWidgetId?.let { id ->
