@@ -99,11 +99,52 @@ Supported `blocks[].type`:
 }
 ```
 
+### E. `CURRENTLY_READING` (Currently Reading Card)
+
+```json
+{
+  "version": 1,
+  "title": "In a Grove",
+  "author": "Ryunosuke Akutagawa",
+  "timeLeft": "15 min. to read",
+  "progress": 0.20,
+  "coverPath": "/sdcard/Pictures/cover.jpg"
+}
+```
+
+- `progress`: accepts `0.0..1.0` or `0..100`.
+- `coverPath`: optional local file path to a book cover image.
+
+### F. `STREAK` (Multi-Streak Ring Progress Card)
+
+```json
+{
+  "version": 1,
+  "streakItems": [
+    {
+      "title": "Workout",
+      "currentDays": 90,
+      "targetDays": 120,
+      "startDate": "Jan 1, 2026",
+      "endDate": "May 1, 2026"
+    },
+    {
+      "title": "Sleep Early",
+      "currentDays": 30,
+      "targetDays": 60,
+      "startDate": "Jan 1, 2026",
+      "endDate": "Feb 1, 2026"
+    }
+  ]
+}
+```
+
 ---
 
-## 3. Resizing Widgets (No Dragging)
+## 3. Resizing & Transparency (No Dragging)
 
 Long-press **any** widget (built-in, JSON, shortcut, quick tile, or third-party Android widget) to open the **Grid Span Popup**:
 - Dial **Columns (Width)** and **Rows (Height)** using `−` / `+`
 - Dial **Start Column**, **Start Row**, and **Desktop Page**
+- Toggle **Transparent Background** for that individual widget
 - View the live cell occupancy grid (`Auto-Fit` resolves overlaps)
