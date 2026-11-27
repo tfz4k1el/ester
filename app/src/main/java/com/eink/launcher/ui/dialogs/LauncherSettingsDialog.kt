@@ -3,6 +3,7 @@ package com.eink.launcher.ui.dialogs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,17 +18,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.eink.launcher.BuildConfig
 import com.eink.launcher.model.CustomFontEntry
 import com.eink.launcher.model.IconPackInfo
 import com.eink.launcher.model.LauncherThemeSettings
@@ -38,9 +44,11 @@ import com.eink.launcher.ui.components.EInkDivider
 import com.eink.launcher.ui.components.EInkIconButton
 import com.eink.launcher.ui.components.EInkStepper
 import com.eink.launcher.ui.components.EInkText
+import com.eink.launcher.ui.components.HorizontalScrollControls
 import com.eink.launcher.ui.theme.EInkColors
 import com.eink.launcher.ui.theme.EInkTypography
 import com.eink.launcher.ui.theme.LocalEInkShapes
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
@@ -53,6 +61,8 @@ fun LauncherSettingsDialog(
     onDismiss: () -> Unit,
     onRequestAddFont: () -> Unit,
     onRemoveCustomFont: (CustomFontEntry) -> Unit,
+    onOpenRepo: () -> Unit = {},
+    onReportBug: () -> Unit = {},
     onSave: (
         newHeaderTitle: String,
         newIndicatorStyle: PageIndicatorStyle,
@@ -60,29 +70,61 @@ fun LauncherSettingsDialog(
         newThemeSettings: LauncherThemeSettings
     ) -> Unit
 ) {
-    var titleText by remember(headerTitle) { mutableStateOf(headerTitle) }
-    var indicatorStyle by remember(pageIndicatorStyle) { mutableStateOf(pageIndicatorStyle) }
-    var statusBarVisible by remember(showStatusBar) { mutableStateOf(showStatusBar) }
-    var showLabels by remember(themeSettings) { mutableStateOf(themeSettings.showAppLabels) }
-    var monoBlack by remember(themeSettings) { mutableStateOf(themeSettings.monochromeBlackIcons) }
-    var textScalePercent by remember(themeSettings) {
+    var titleText by remember { mutableStateOf(headerTitle) }
+    var indicatorStyle by remember { mutableStateOf(pageIndicatorStyle) }
+    var statusBarVisible by remember { mutableStateOf(showStatusBar) }
+    var showLabels by remember { mutableStateOf(themeSettings.showAppLabels) }
+    var monoBlack by remember { mutableStateOf(themeSettings.monochromeBlackIcons) }
+    var textScalePercent by remember {
         mutableIntStateOf(((themeSettings.textScale * 100f).roundToInt() / 10) * 10)
     }
-    var iconSizeDp by remember(themeSettings) { mutableIntStateOf(themeSettings.iconSizeDp) }
-    var iconPackPkg by remember(themeSettings) { mutableStateOf(themeSettings.iconPackPackage) }
-    var selectedFontPath by remember(themeSettings) { mutableStateOf(themeSettings.customFontPath) }
-    var selectedFontName by remember(themeSettings) { mutableStateOf(themeSettings.customFontName) }
-    var cornerRadiusDp by remember(themeSettings) { mutableIntStateOf(themeSettings.cornerRadiusDp) }
+    var iconSizeDp by remember { mutableIntStateOf(themeSettings.iconSizeDp) }
+    var iconPackPkg by remember { mutableStateOf(themeSettings.iconPackPackage) }
+    var selectedFontPath by remember { mutableStateOf(themeSettings.customFontPath) }
+    var selectedFontName by remember { mutableStateOf(themeSettings.customFontName) }
+    var cornerRadiusDp by remember { mutableIntStateOf(themeSettings.cornerRadiusDp) }
+
+    var prevFontCount by remember { mutableIntStateOf(themeSettings.customFonts.size) }
+    LaunchedEffect(themeSettings.customFonts) {
+        if (themeSettings.customFonts.size > prevFontCount) {
+            selectedFontPath = themeSettings.customFontPath
+            selectedFontName = themeSettings.customFontName
+        } else if (selectedFontPath.isNotBlank() &&
+            themeSettings.customFonts.none { it.path == selectedFontPath }
+        ) {
+            selectedFontPath = ""
+            selectedFontName = "System Default"
+        }
+        prevFontCount = themeSettings.customFonts.size
+    }
 
     val smallShape = LocalEInkShapes.current.smallBoxCorner
     val builtInFonts = listOf("System Default", "Serif", "Monospace")
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    var viewportHeightPx by remember { mutableIntStateOf(600) }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(EInkColors.White)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    }
+                }
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
         // Uncluttered top bar with Cancel / Save on top right
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -122,13 +164,20 @@ fun LauncherSettingsDialog(
 
         EInkDivider(modifier = Modifier.padding(vertical = 12.dp))
 
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .onSizeChanged { size ->
+                    if (size.height > 0) viewportHeightPx = size.height
+                }
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
             // Section 1: Header & Bar
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionLabel("Homescreen")
@@ -275,7 +324,85 @@ fun LauncherSettingsDialog(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            // Section 5: About
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionLabel("About")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.2.dp, EInkColors.Black, smallShape)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        EInkText(
+                            text = "ester",
+                            style = EInkTypography.CardTitle.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        )
+                        EInkText(
+                            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            style = EInkTypography.Caption.copy(color = EInkColors.Black, fontWeight = FontWeight.Bold)
+                        )
+                    }
+                    EInkText(
+                        text = "Zero-animation widget home launcher built for e-ink tablets.",
+                        style = EInkTypography.Caption
+                    )
+                    EInkButton(
+                        label = "Repo: github.com/tfz4k1el/ester",
+                        onClick = onOpenRepo,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    EInkButton(
+                        label = "Report a Bug",
+                        onClick = onReportBug,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    EInkDivider()
+                    EInkText(
+                        text = "CHANGELOG",
+                        style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold, color = EInkColors.Black)
+                    )
+                    EInkText(
+                        text = "v${BuildConfig.VERSION_NAME} — Renamed to ester; full-screen App Drawer & Settings; external icon pack & monochrome tinting; Weather, Photo, Habit, Quick Tile & Reading Analytics widgets; built-in image gallery picker; ester chemical menu icon; horizontal scroll controls.",
+                        style = EInkTypography.Caption
+                    )
+                    EInkText(
+                        text = "v1.0.0 — Initial e-ink desktop grid, long-press placement dial, Calendar, Clock, Month Progress, Moon Phase, JSON SDUI cards, and Android widget hosting.",
+                        style = EInkTypography.Caption
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(64.dp))
+            }
+
+            HorizontalScrollControls(
+                canScrollUp = scrollState.canScrollBackward,
+                canScrollDown = scrollState.canScrollForward,
+                onScrollUp = {
+                    scope.launch {
+                        scrollState.scroll {
+                            scrollBy(-(viewportHeightPx * 0.8f).coerceAtLeast(240f))
+                        }
+                    }
+                },
+                onScrollDown = {
+                    scope.launch {
+                        scrollState.scroll {
+                            scrollBy((viewportHeightPx * 0.8f).coerceAtLeast(240f))
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 4.dp, bottom = 4.dp)
+            )
+        }
         }
     }
 }

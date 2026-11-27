@@ -7,8 +7,9 @@ import android.content.Intent
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.os.BatteryManager
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import com.eink.launcher.model.QuickTileStatus
 import com.eink.launcher.model.QuickTileType
@@ -21,8 +22,14 @@ object QuickTileHelper {
             QuickTileType.WIFI -> {
                 val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
-                val on = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-                QuickTileStatus(active = on, stateText = if (on) "ON" else "OFF")
+                val connected = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val enabled = runCatching { wm?.isWifiEnabled == true }.getOrDefault(false)
+                when {
+                    connected -> QuickTileStatus(active = true, stateText = "ON")
+                    enabled -> QuickTileStatus(active = true, stateText = "Idle")
+                    else -> QuickTileStatus(active = false, stateText = "OFF")
+                }
             }
             QuickTileType.BLUETOOTH -> {
                 val enabled = runCatching {
@@ -71,10 +78,9 @@ object QuickTileHelper {
                 QuickTileStatus(active = on, stateText = if (on) "ON" else "OFF")
             }
             QuickTileType.BATTERY_SAVER -> {
-                val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-                val pct = runCatching { bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100 }
-                    .getOrDefault(100).coerceIn(0, 100)
-                QuickTileStatus(active = pct > 20, stateText = "$pct%")
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val on = runCatching { pm?.isPowerSaveMode == true }.getOrDefault(false)
+                QuickTileStatus(active = on, stateText = if (on) "ON" else "OFF")
             }
             QuickTileType.SETTINGS -> QuickTileStatus(active = false, stateText = "Open")
         }
@@ -85,30 +91,41 @@ object QuickTileHelper {
     }
 
     fun triggerTileAction(context: Context, type: QuickTileType) {
-        val intent = when (type) {
-            QuickTileType.WIFI -> {
+        val candidates: List<Intent> = when (type) {
+            QuickTileType.WIFI -> buildList {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    Intent(Settings.Panel.ACTION_WIFI)
-                } else {
-                    Intent(Settings.ACTION_WIFI_SETTINGS)
+                    add(Intent(Settings.Panel.ACTION_WIFI))
                 }
+                add(Intent(Settings.ACTION_WIFI_SETTINGS))
             }
-            QuickTileType.BLUETOOTH -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-            QuickTileType.BRIGHTNESS -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
-            QuickTileType.AIRPLANE_MODE -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
+            QuickTileType.BLUETOOTH -> listOf(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            QuickTileType.BRIGHTNESS -> listOf(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+            QuickTileType.AIRPLANE_MODE -> listOf(
+                Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS),
+                Intent(Settings.ACTION_WIRELESS_SETTINGS)
+            )
             QuickTileType.DO_NOT_DISTURB -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    Intent(Settings.Panel.ACTION_VOLUME)
-                } else {
-                    Intent(Settings.ACTION_SOUND_SETTINGS)
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                if (nm != null && nm.isNotificationPolicyAccessGranted) {
+                    val isOn = nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+                    runCatching {
+                        nm.setInterruptionFilter(
+                            if (isOn) NotificationManager.INTERRUPTION_FILTER_ALL
+                            else NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                        )
+                    }
+                    return
                 }
+                listOf(
+                    Intent(Settings.ACTION_SOUND_SETTINGS),
+                    Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                )
             }
-            QuickTileType.VOLUME -> {
+            QuickTileType.VOLUME -> buildList {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    Intent(Settings.Panel.ACTION_VOLUME)
-                } else {
-                    Intent(Settings.ACTION_SOUND_SETTINGS)
+                    add(Intent(Settings.Panel.ACTION_VOLUME))
                 }
+                add(Intent(Settings.ACTION_SOUND_SETTINGS))
             }
             QuickTileType.AUTO_ROTATE -> {
                 if (Settings.System.canWrite(context)) {
@@ -124,16 +141,25 @@ object QuickTileHelper {
                     }
                     return
                 }
-                Intent(Settings.ACTION_DISPLAY_SETTINGS)
+                listOf(Intent(Settings.ACTION_DISPLAY_SETTINGS))
             }
-            QuickTileType.BATTERY_SAVER -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
-            QuickTileType.SETTINGS -> Intent(Settings.ACTION_SETTINGS)
+            QuickTileType.BATTERY_SAVER -> listOf(
+                Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS),
+                Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
+            )
+            QuickTileType.SETTINGS -> listOf(Intent(Settings.ACTION_SETTINGS))
         }
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-        runCatching { context.startActivity(intent) }.onFailure {
-            val fallback = Intent(Settings.ACTION_SETTINGS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-            runCatching { context.startActivity(fallback) }
+
+        val allAttempts = candidates + Intent(Settings.ACTION_SETTINGS)
+        for (intent in allAttempts) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            if (intent.resolveActivity(context.packageManager) != null) {
+                val launched = runCatching {
+                    context.startActivity(intent)
+                    true
+                }.getOrDefault(false)
+                if (launched) return
+            }
         }
     }
 }

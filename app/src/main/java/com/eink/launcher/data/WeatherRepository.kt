@@ -4,6 +4,7 @@ import android.content.Context
 import com.eink.launcher.model.WeatherCondition
 import com.eink.launcher.model.WeatherConfig
 import com.eink.launcher.model.WeatherData
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -14,6 +15,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -60,9 +62,10 @@ class WeatherRepository(private val context: Context) {
                 requestMethod = "GET"
                 connectTimeout = 6000
                 readTimeout = 6000
+                instanceFollowRedirects = true
             }
             if (conn.responseCode !in 200..299) return@withContext emptyList()
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val body = readBoundedText(conn.inputStream)
             val root = json.parseToJsonElement(body).jsonObject
             val arr = root["results"]?.jsonArray ?: return@withContext emptyList()
             arr.mapNotNull { el ->
@@ -73,6 +76,8 @@ class WeatherRepository(private val context: Context) {
                 val lon = obj["longitude"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
                 GeoCityResult(name = name, country = country, latitude = lat, longitude = lon)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             emptyList()
         } finally {
@@ -92,13 +97,16 @@ class WeatherRepository(private val context: Context) {
                 requestMethod = "GET"
                 connectTimeout = 6000
                 readTimeout = 6000
+                instanceFollowRedirects = true
             }
             if (conn.responseCode !in 200..299) {
-                val cached = loadCached(widgetId)
+                val cached = loadCached(widgetId)?.takeIf {
+                    it.locationName.equals(config.locationName, ignoreCase = true)
+                }
                 return@withContext cached?.copy(error = "Offline (cached)")
                     ?: WeatherData(locationName = config.locationName, error = "Weather unavailable")
             }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val body = readBoundedText(conn.inputStream)
             val root = json.parseToJsonElement(body).jsonObject
             val current = root["current"]?.jsonObject
             val daily = root["daily"]?.jsonObject
@@ -125,12 +133,78 @@ class WeatherRepository(private val context: Context) {
             )
             saveCached(widgetId, data)
             data
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
-            val cached = loadCached(widgetId)
+            val cached = loadCached(widgetId)?.takeIf {
+                it.locationName.equals(config.locationName, ignoreCase = true)
+            }
             cached?.copy(error = "Offline")
                 ?: WeatherData(locationName = config.locationName, error = "Connect Wi-Fi & refresh")
         } finally {
             conn?.disconnect()
+        }
+    }
+
+    fun parseExternalWeatherJson(raw: String, fallbackLocation: String): WeatherData? {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return null
+        return runCatching {
+            val obj = json.parseToJsonElement(trimmed).jsonObject
+            val temp = obj["tempC"]?.jsonPrimitive?.doubleOrNull
+                ?: obj["temp"]?.jsonPrimitive?.doubleOrNull
+                ?: return@runCatching null
+            val high = obj["highC"]?.jsonPrimitive?.doubleOrNull
+                ?: obj["high"]?.jsonPrimitive?.doubleOrNull
+                ?: temp
+            val low = obj["lowC"]?.jsonPrimitive?.doubleOrNull
+                ?: obj["low"]?.jsonPrimitive?.doubleOrNull
+                ?: temp
+            val humidity = obj["humidityPercent"]?.jsonPrimitive?.intOrNull
+                ?: obj["humidity"]?.jsonPrimitive?.intOrNull
+                ?: 0
+            val wind = obj["windKmh"]?.jsonPrimitive?.doubleOrNull
+                ?: obj["wind"]?.jsonPrimitive?.doubleOrNull
+                ?: 0.0
+            val code = obj["weatherCode"]?.jsonPrimitive?.intOrNull
+            val condEnum = obj["condition"]?.jsonPrimitive?.content?.let { rawCond ->
+                WeatherCondition.entries.find { it.name.equals(rawCond, ignoreCase = true) }
+            }
+            val (mappedCond, mappedLabel) = if (code != null) mapWmoCode(code) else (WeatherCondition.PARTLY_CLOUDY to "Updated")
+            val finalCond = condEnum ?: mappedCond
+            val label = obj["conditionLabel"]?.jsonPrimitive?.content
+                ?: obj["subtitle"]?.jsonPrimitive?.content
+                ?: mappedLabel
+            val loc = obj["locationName"]?.jsonPrimitive?.content
+                ?: obj["title"]?.jsonPrimitive?.content
+                ?: fallbackLocation
+            WeatherData(
+                locationName = loc,
+                tempC = temp,
+                highC = high,
+                lowC = low,
+                humidityPercent = humidity,
+                windKmh = wind,
+                condition = finalCond,
+                conditionLabel = label,
+                updatedAtLabel = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")),
+                error = null
+            )
+        }.getOrNull()
+    }
+
+    private fun readBoundedText(input: InputStream, maxBytes: Int = 1_048_576): String {
+        return input.use { stream ->
+            val buf = ByteArray(8192)
+            val out = java.io.ByteArrayOutputStream()
+            var total = 0
+            while (total < maxBytes) {
+                val n = stream.read(buf, 0, minOf(buf.size, maxBytes - total))
+                if (n <= 0) break
+                out.write(buf, 0, n)
+                total += n
+            }
+            out.toString(Charsets.UTF_8.name())
         }
     }
 

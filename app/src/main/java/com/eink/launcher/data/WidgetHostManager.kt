@@ -39,10 +39,14 @@ class EInkAppWidgetHostView(
     private val handlerMain = Handler(Looper.getMainLooper())
     private val longPressRunnable = Runnable {
         longPressTriggered = true
+        val now = android.os.SystemClock.uptimeMillis()
+        val cancelEvent = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, downX, downY, 0)
+        super.dispatchTouchEvent(cancelEvent)
+        cancelEvent.recycle()
         onLongPressWidget()
     }
 
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
@@ -50,6 +54,13 @@ class EInkAppWidgetHostView(
                 longPressTriggered = false
                 handlerMain.removeCallbacks(longPressRunnable)
                 handlerMain.postDelayed(longPressRunnable, longPressTimeout)
+                val handled = super.dispatchTouchEvent(ev)
+                if (!handled) {
+                    // No child consumed DOWN, so ViewGroup won't receive MOVE/UP/CANCEL.
+                    // Cancel timer now so Compose EInkCard handles tap/long-press/swipe cleanly.
+                    handlerMain.removeCallbacks(longPressRunnable)
+                }
+                return handled
             }
             MotionEvent.ACTION_MOVE -> {
                 if (abs(ev.x - downX) > touchSlop || abs(ev.y - downY) > touchSlop) {
@@ -59,18 +70,12 @@ class EInkAppWidgetHostView(
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 handlerMain.removeCallbacks(longPressRunnable)
                 if (longPressTriggered) {
+                    longPressTriggered = false
                     return true
                 }
             }
         }
-        return longPressTriggered
-    }
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-            handlerMain.removeCallbacks(longPressRunnable)
-        }
-        return if (longPressTriggered) true else super.onTouchEvent(event)
+        return if (longPressTriggered) true else super.dispatchTouchEvent(ev)
     }
 
     override fun onDetachedFromWindow() {
@@ -119,6 +124,21 @@ class WidgetHostManager(private val context: Context) {
         longPressCallbacks[appWidgetId] = callback
     }
 
+    fun unregisterLongPress(appWidgetId: Int) {
+        longPressCallbacks.remove(appWidgetId)
+    }
+
+    fun cleanupOrphanedIds(activeIds: Set<Int>) {
+        runCatching {
+            val allocated = host.appWidgetIds
+            for (id in allocated) {
+                if (id !in activeIds) {
+                    deleteId(id)
+                }
+            }
+        }
+    }
+
     fun allocateId(): Int = host.allocateAppWidgetId()
 
     fun deleteId(appWidgetId: Int) {
@@ -135,10 +155,17 @@ class WidgetHostManager(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    fun createBindIntent(appWidgetId: Int, provider: ComponentName): Intent {
+    fun createBindIntent(
+        appWidgetId: Int,
+        provider: ComponentName,
+        profile: android.os.UserHandle? = null
+    ): Intent {
         return Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider)
+            if (profile != null) {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, profile)
+            }
         }
     }
 

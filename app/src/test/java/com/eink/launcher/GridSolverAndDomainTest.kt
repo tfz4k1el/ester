@@ -179,4 +179,22 @@ class GridSolverAndDomainTest {
         assertEquals(1.0f, loaded.themeSettings.textScale)
         assertEquals(3, loaded.themeSettings.cornerRadiusDp)
     }
+
+    @Test
+    fun `json engine parses numeric block values leniently`() {
+        val engine = JsonWidgetEngine(null)
+        val res = engine.parseRawJson(
+            """
+            {
+              "title": "Metrics",
+              "blocks": [
+                { "type": "metric", "label": "Count", "value": 42, "detail": "ok" },
+                { "type": "progress", "label": "Goal", "progress": 0.5, "caption": "50%" }
+              ]
+            }
+            """.trimIndent()
+        )
+        assertNull(res.error)
+        assertEquals("42", res.payload?.blocks?.firstOrNull()?.value)
+    }
 }

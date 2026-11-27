@@ -1,6 +1,7 @@
 package com.eink.launcher.data
 
 import android.content.Context
+import com.eink.launcher.domain.GridSolver
 import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.GridConfig
 import com.eink.launcher.model.HabitConfig
@@ -30,7 +31,8 @@ class LayoutRepository(private val context: Context) {
             return defaults
         }
         return runCatching {
-            json.decodeFromString<PersistedLauncherData>(layoutFile.readText())
+            val decoded = json.decodeFromString<PersistedLauncherData>(layoutFile.readText())
+            sanitizeAndMigrate(decoded)
         }.getOrElse {
             defaultData()
         }
@@ -38,14 +40,46 @@ class LayoutRepository(private val context: Context) {
 
     fun save(data: PersistedLauncherData) {
         runCatching {
-            layoutFile.writeText(json.encodeToString(data))
+            val encoded = json.encodeToString(data)
+            val tmpFile = File(layoutFile.parentFile, "${layoutFile.name}.tmp")
+            tmpFile.writeText(encoded)
+            if (!tmpFile.renameTo(layoutFile)) {
+                layoutFile.writeText(encoded)
+                tmpFile.delete()
+            }
         }
     }
 
     fun exportJson(data: PersistedLauncherData): String = json.encodeToString(data)
 
     fun importJson(raw: String): Result<PersistedLauncherData> = runCatching {
-        json.decodeFromString<PersistedLauncherData>(raw)
+        sanitizeAndMigrate(json.decodeFromString<PersistedLauncherData>(raw))
+    }
+
+    private fun sanitizeAndMigrate(data: PersistedLauncherData): PersistedLauncherData {
+        val safeGrid = data.grid.copy(
+            columns = data.grid.columns.coerceIn(2, 8),
+            rows = data.grid.rows.coerceIn(2, 10),
+            pageCount = data.grid.pageCount.coerceIn(1, 6),
+            pageHeaderTitle = data.grid.pageHeaderTitle.ifBlank { "Desktop" }
+        )
+        val migratedWidgets = data.widgets.map { w ->
+            if (w.type == WidgetType.READING_STREAK &&
+                w.dataSourceType == DataSourceType.INLINE_JSON &&
+                w.inlineJson.trim() == WidgetJsonTemplates.READING_ANALYTICS_SAMPLE.trim()
+            ) {
+                w.copy(dataSourceType = DataSourceType.NONE, inlineJson = "")
+            } else {
+                w
+            }
+        }
+        val normalizedWidgets = GridSolver.normalizeAllWidgets(
+            widgets = migratedWidgets,
+            gridCols = safeGrid.columns,
+            gridRows = safeGrid.rows,
+            pageCount = safeGrid.pageCount
+        )
+        return data.copy(grid = safeGrid, widgets = normalizedWidgets)
     }
 
     fun resetToDefault(): PersistedLauncherData {
@@ -63,7 +97,7 @@ class LayoutRepository(private val context: Context) {
                     rows = 5,
                     pageCount = 2,
                     showCustomStatusBar = true,
-                    fullRefreshFlash = false,
+                    fullRefreshFlash = true,
                     pageHeaderTitle = "Desktop"
                 ),
                 widgets = listOf(
@@ -100,8 +134,8 @@ class LayoutRepository(private val context: Context) {
                             dailyGoal = 45,
                             goalUnit = "min"
                         ),
-                        dataSourceType = DataSourceType.INLINE_JSON,
-                        inlineJson = WidgetJsonTemplates.READING_ANALYTICS_SAMPLE
+                        dataSourceType = DataSourceType.NONE,
+                        inlineJson = ""
                     ),
                     WidgetItem(
                         id = "default_habit_tracker",

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,8 +61,14 @@ fun EInkText(
     } else {
         style.fontSize
     }
+    val scaledLineHeight = if (style.lineHeight != androidx.compose.ui.unit.TextUnit.Unspecified) {
+        style.lineHeight * themeCfg.textScale
+    } else {
+        style.lineHeight
+    }
     val effectiveStyle = style.copy(
         fontSize = scaledSize,
+        lineHeight = scaledLineHeight,
         fontFamily = themeCfg.fontFamily ?: style.fontFamily
     )
     BasicText(
@@ -110,7 +117,8 @@ fun EInkButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     filled: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
 ) {
     val smallShape = LocalEInkShapes.current.smallBoxCorner
     val bg = when {
@@ -136,7 +144,7 @@ fun EInkButton(
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(contentPadding),
         contentAlignment = Alignment.Center
     ) {
         EInkText(
@@ -212,7 +220,8 @@ fun EInkStepper(
                 label = "−",
                 enabled = value > minValue,
                 onClick = { if (value > minValue) onValueChange((value - step).coerceAtLeast(minValue)) },
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(40.dp),
+                contentPadding = PaddingValues(0.dp)
             )
             Box(
                 modifier = Modifier
@@ -232,7 +241,8 @@ fun EInkStepper(
                 label = "+",
                 enabled = value < maxValue,
                 onClick = { if (value < maxValue) onValueChange((value + step).coerceAtMost(maxValue)) },
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(40.dp),
+                contentPadding = PaddingValues(0.dp)
             )
         }
     }
@@ -350,19 +360,95 @@ fun ChevronRightIcon(modifier: Modifier = Modifier, size: Dp = 12.dp, enabled: B
 
 @Composable
 fun EsterLogoIcon(modifier: Modifier = Modifier, size: Dp = 20.dp) {
+    // Skeletal chemical structure of an ester functional group: R - C(=O) - O - R'
     Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
         val stroke = 1.6.dp.toPx()
-        val pad = 2.dp.toPx()
-        drawRoundRect(
+        val doubleStroke = 1.4.dp.toPx()
+        val oRadius = w * 0.105f
+
+        val cX = w * 0.38f
+        val cY = h * 0.58f
+        val oTopCenter = Offset(cX, h * 0.17f)
+        val oRightCenter = Offset(w * 0.67f, h * 0.76f)
+
+        // Left R - C bond
+        drawLine(
             color = EInkColors.Black,
-            topLeft = Offset(pad, pad),
-            size = Size(this.size.width - pad * 2, this.size.height - pad * 2),
-            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-            style = Stroke(width = stroke)
+            start = Offset(w * 0.08f, h * 0.76f),
+            end = Offset(cX, cY),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
         )
-        drawLine(EInkColors.Black, Offset(pad + 3.dp.toPx(), this.size.height * 0.36f), Offset(this.size.width - pad - 3.dp.toPx(), this.size.height * 0.36f), strokeWidth = stroke)
-        drawLine(EInkColors.Black, Offset(pad + 3.dp.toPx(), this.size.height * 0.52f), Offset(this.size.width - pad - 5.dp.toPx(), this.size.height * 0.52f), strokeWidth = stroke)
-        drawLine(EInkColors.Black, Offset(pad + 3.dp.toPx(), this.size.height * 0.68f), Offset(this.size.width - pad - 3.dp.toPx(), this.size.height * 0.68f), strokeWidth = stroke)
+
+        // C = O vertical double bond
+        val dbDx = w * 0.068f
+        val dbBottomY = cY - 0.5.dp.toPx()
+        val dbTopY = oTopCenter.y + oRadius + 0.5.dp.toPx()
+        drawLine(
+            color = EInkColors.Black,
+            start = Offset(cX - dbDx, dbBottomY),
+            end = Offset(cX - dbDx, dbTopY),
+            strokeWidth = doubleStroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = EInkColors.Black,
+            start = Offset(cX + dbDx, dbBottomY),
+            end = Offset(cX + dbDx, dbTopY),
+            strokeWidth = doubleStroke,
+            cap = StrokeCap.Round
+        )
+
+        // Carbonyl oxygen (O)
+        drawCircle(
+            color = EInkColors.Black,
+            radius = oRadius,
+            center = oTopCenter,
+            style = Stroke(width = doubleStroke)
+        )
+
+        // C - O bond (stopping cleanly at the ether O ring)
+        val dx1 = oRightCenter.x - cX
+        val dy1 = oRightCenter.y - cY
+        val len1 = kotlin.math.hypot(dx1, dy1).coerceAtLeast(1f)
+        val end1 = Offset(
+            oRightCenter.x - (dx1 / len1) * (oRadius + 0.5.dp.toPx()),
+            oRightCenter.y - (dy1 / len1) * (oRadius + 0.5.dp.toPx())
+        )
+        drawLine(
+            color = EInkColors.Black,
+            start = Offset(cX, cY),
+            end = end1,
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+
+        // Ether oxygen (O)
+        drawCircle(
+            color = EInkColors.Black,
+            radius = oRadius,
+            center = oRightCenter,
+            style = Stroke(width = doubleStroke)
+        )
+
+        // O - R' bond
+        val rPrime = Offset(w * 0.92f, h * 0.58f)
+        val dx2 = rPrime.x - oRightCenter.x
+        val dy2 = rPrime.y - oRightCenter.y
+        val len2 = kotlin.math.hypot(dx2, dy2).coerceAtLeast(1f)
+        val start2 = Offset(
+            oRightCenter.x + (dx2 / len2) * (oRadius + 0.5.dp.toPx()),
+            oRightCenter.y + (dy2 / len2) * (oRadius + 0.5.dp.toPx())
+        )
+        drawLine(
+            color = EInkColors.Black,
+            start = start2,
+            end = rPrime,
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
     }
 }
 
@@ -426,29 +512,102 @@ fun ArrowDownIcon(modifier: Modifier = Modifier, size: Dp = 20.dp, color: Color 
 @Composable
 fun RefreshIcon(modifier: Modifier = Modifier, size: Dp = 20.dp) {
     Canvas(modifier = modifier.size(size)) {
-        val stroke = 2.dp.toPx()
-        val inset = stroke * 1.4f
+        val stroke = 1.9.dp.toPx()
+        val inset = stroke * 1.6f
+        val arcSize = Size(this.size.width - inset * 2, this.size.height - inset * 2)
         drawArc(
             color = EInkColors.Black,
             startAngle = -35f,
             sweepAngle = 285f,
             useCenter = false,
             topLeft = Offset(inset, inset),
-            size = Size(this.size.width - inset * 2, this.size.height - inset * 2),
-            style = Stroke(width = stroke, cap = StrokeCap.Square)
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
         )
-        val ax = this.size.width - inset * 1.15f
-        val ay = inset * 2.0f
+        // Crisp triangular arrowhead pointing clockwise at -35 deg
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val r = arcSize.width / 2f
+        val rad = Math.toRadians(-35.0)
+        val tipX = cx + (r * kotlin.math.cos(rad)).toFloat()
+        val tipY = cy + (r * kotlin.math.sin(rad)).toFloat()
+        val wing = 4.2.dp.toPx()
         val arrow = Path().apply {
-            moveTo(ax - stroke * 2.2f, ay)
-            lineTo(ax + stroke * 0.5f, ay)
-            lineTo(ax + stroke * 0.5f, ay - stroke * 2.5f)
+            moveTo(tipX - wing, tipY - 0.6.dp.toPx())
+            lineTo(tipX + 0.8.dp.toPx(), tipY + 0.6.dp.toPx())
+            lineTo(tipX + 1.2.dp.toPx(), tipY - wing)
         }
         drawPath(
             path = arrow,
             color = EInkColors.Black,
-            style = Stroke(width = stroke, cap = StrokeCap.Square, join = StrokeJoin.Miter)
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
+    }
+}
+
+@Composable
+fun HorizontalScrollControls(
+    canScrollUp: Boolean,
+    canScrollDown: Boolean,
+    onScrollUp: () -> Unit,
+    onScrollDown: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
+    val upInteraction = remember { MutableInteractionSource() }
+    val downInteraction = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(smallShape)
+                .background(EInkColors.White)
+                .border(
+                    1.5.dp,
+                    if (canScrollUp) EInkColors.Black else EInkColors.MidGray,
+                    smallShape
+                )
+                .clickable(
+                    enabled = canScrollUp,
+                    interactionSource = upInteraction,
+                    indication = null,
+                    onClick = onScrollUp
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            ArrowUpIcon(
+                size = 20.dp,
+                color = if (canScrollUp) EInkColors.Black else EInkColors.MidGray
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(smallShape)
+                .background(EInkColors.White)
+                .border(
+                    1.5.dp,
+                    if (canScrollDown) EInkColors.Black else EInkColors.MidGray,
+                    smallShape
+                )
+                .clickable(
+                    enabled = canScrollDown,
+                    interactionSource = downInteraction,
+                    indication = null,
+                    onClick = onScrollDown
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            ArrowDownIcon(
+                size = 20.dp,
+                color = if (canScrollDown) EInkColors.Black else EInkColors.MidGray
+            )
+        }
     }
 }
 

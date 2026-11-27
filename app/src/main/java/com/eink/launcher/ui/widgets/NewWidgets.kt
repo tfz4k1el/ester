@@ -1,12 +1,9 @@
 package com.eink.launcher.ui.widgets
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,7 +31,6 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import com.eink.launcher.data.BitmapHelper
 import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.HabitConfig
 import com.eink.launcher.model.HabitStatus
@@ -59,7 +56,6 @@ import com.eink.launcher.ui.components.EInkText
 import com.eink.launcher.ui.theme.EInkColors
 import com.eink.launcher.ui.theme.EInkTypography
 import com.eink.launcher.ui.theme.LocalEInkShapes
-import java.io.File
 import java.time.LocalDate
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -73,7 +69,13 @@ fun WeatherWidget(
     modifier: Modifier = Modifier
 ) {
     val cfg = widget.weatherConfig ?: WeatherConfig()
-    val data = weatherData ?: WeatherData(locationName = cfg.locationName)
+    val data = weatherData ?: WeatherData(
+        locationName = cfg.locationName,
+        conditionLabel = "Tap to refresh",
+        updatedAtLabel = "",
+        error = null
+    )
+    val hasValidReading = data.updatedAtLabel.isNotBlank() || (weatherData != null && data.error == null)
     val isF = cfg.unit == WeatherUnit.FAHRENHEIT
     fun fmtTemp(c: Double): String {
         val v = if (isF) (c * 9.0 / 5.0 + 32.0) else c
@@ -110,6 +112,7 @@ fun WeatherWidget(
                         maxLines = 1
                     )
                 }
+                Spacer(Modifier.width(4.dp))
                 WeatherConditionIcon(
                     condition = data.condition,
                     size = if (compact) 28.dp else 38.dp
@@ -122,16 +125,18 @@ fun WeatherWidget(
                 verticalAlignment = Alignment.Bottom
             ) {
                 EInkText(
-                    text = fmtTemp(data.tempC),
+                    text = if (hasValidReading) fmtTemp(data.tempC) else "--${cfg.unit.symbol}",
                     style = EInkTypography.DisplayClock.copy(
-                        fontSize = if (compact) 26.sp else 36.sp,
+                        fontSize = if (compact) 24.sp else 34.sp,
                         fontWeight = FontWeight.Normal
                     ),
-                    maxLines = 1
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+                Spacer(Modifier.width(4.dp))
                 Column(horizontalAlignment = Alignment.End) {
                     EInkText(
-                        text = "H:${fmtTemp(data.highC)} L:${fmtTemp(data.lowC)}",
+                        text = if (hasValidReading) "H:${fmtTemp(data.highC)} L:${fmtTemp(data.lowC)}" else "H:-- L:--",
                         style = EInkTypography.Caption.copy(
                             color = EInkColors.Black,
                             fontSize = if (compact) 10.sp else 11.sp
@@ -140,7 +145,7 @@ fun WeatherWidget(
                     )
                     if (!compact) {
                         EInkText(
-                            text = "${data.humidityPercent}% · ${data.windKmh.roundToInt()} km/h",
+                            text = if (hasValidReading) "${data.humidityPercent}% · ${data.windKmh.roundToInt()} km/h" else "--% · -- km/h",
                             style = EInkTypography.Caption.copy(fontSize = 10.sp),
                             maxLines = 1
                         )
@@ -261,15 +266,11 @@ fun PhotoWidget(
     val cfg = widget.photoConfig ?: PhotoConfig()
     val cardShape = LocalEInkShapes.current.cardCorner
     val path = cfg.imagePaths.getOrNull(
-        if (cfg.imagePaths.isEmpty()) 0 else cfg.currentIndex % cfg.imagePaths.size
+        if (cfg.imagePaths.isEmpty()) 0 else Math.floorMod(cfg.currentIndex, cfg.imagePaths.size)
     ).orEmpty()
 
     val bitmap = remember(path) {
-        if (path.isNotBlank() && File(path).exists()) {
-            runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
-        } else {
-            null
-        }
+        BitmapHelper.decodeSampledBitmap(path, maxWidthPx = 1024, maxHeightPx = 1024)
     }
     val grayscaleFilter = remember(cfg.grayscale) {
         if (cfg.grayscale) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
@@ -337,12 +338,12 @@ fun PhotoWidget(
 @Composable
 fun HabitTrackerWidget(
     widget: WidgetItem,
+    today: LocalDate = LocalDate.now(),
     onSetTodayStatus: ((HabitStatus) -> Unit)? = null,
     isPreview: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val cfg = widget.habitConfig ?: HabitConfig()
-    val today = remember { LocalDate.now() }
     val totalDays = cfg.targetDays.coerceIn(7, 35)
     val smallShape = LocalEInkShapes.current.smallBoxCorner
 
@@ -483,36 +484,6 @@ fun HabitHeatmapCell(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun HabitActionChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val shape = LocalEInkShapes.current.smallBoxCorner
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(if (selected) EInkColors.Black else EInkColors.White)
-            .border(1.dp, EInkColors.Black, shape)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(vertical = 3.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        EInkText(
-            text = label,
-            style = EInkTypography.Caption.copy(
-                fontSize = 10.sp,
-                color = if (selected) EInkColors.White else EInkColors.Black,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-            ),
-            maxLines = 1
-        )
     }
 }
 
@@ -667,13 +638,18 @@ fun QuickTileIcon(type: QuickTileType, color: Color, size: Dp = 20.dp) {
 fun ReadingStreakWidget(
     widget: WidgetItem,
     dataState: WidgetDataState,
+    today: LocalDate = LocalDate.now(),
     isPreview: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val cfg = widget.readingStreakConfig ?: ReadingStreakConfig()
     val payload = dataState.payload
-    val useLinked = widget.dataSourceType == DataSourceType.LOCAL_FILE && payload != null
-    val today = remember { LocalDate.now() }
+    val hasExternalSource = widget.dataSourceType in setOf(
+        DataSourceType.LOCAL_FILE,
+        DataSourceType.HTTP_URL,
+        DataSourceType.BROADCAST_PUSH
+    )
+    val useLinked = hasExternalSource && payload != null
     val smallShape = LocalEInkShapes.current.smallBoxCorner
 
     val streak: Int
@@ -689,8 +665,8 @@ fun ReadingStreakWidget(
         unit = "min"
         bookLabel = "Dune · 64%"
     } else if (useLinked) {
-        streak = payload?.streak ?: 0
-        todayAmt = payload?.todayAmount ?: payload?.completed ?: 0
+        streak = (payload?.streak ?: 0).coerceAtLeast(0)
+        todayAmt = (payload?.todayAmount ?: payload?.completed ?: 0).coerceAtLeast(0)
         dailyGoal = (payload?.dailyGoal ?: payload?.total ?: cfg.dailyGoal).coerceAtLeast(1)
         unit = payload?.goalUnit ?: cfg.goalUnit
         bookLabel = payload?.title.orEmpty()
@@ -703,10 +679,11 @@ fun ReadingStreakWidget(
     }
 
     val progress = (todayAmt.toFloat() / dailyGoal.toFloat()).coerceIn(0f, 1f)
-    val weeklyValues = remember(cfg.dailyLogs, payload?.weeklyMinutes, isPreview, today) {
+    val weeklyValues = remember(cfg.dailyLogs, useLinked, payload?.weeklyMinutes, isPreview, today) {
         when {
             isPreview -> listOf(20, 45, 30, 50, 40, 25, 35)
-            payload != null && payload.weeklyMinutes.isNotEmpty() -> payload.weeklyMinutes.takeLast(7)
+            useLinked && !payload?.weeklyMinutes.isNullOrEmpty() ->
+                payload!!.weeklyMinutes.takeLast(7).map { it.coerceAtLeast(0) }
             else -> (6 downTo 0).map { i -> cfg.dailyLogs[today.minusDays(i.toLong()).toString()] ?: 0 }
         }
     }
@@ -737,7 +714,13 @@ fun ReadingStreakWidget(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     EInkText(
-                        text = if (bookLabel.isNotBlank()) bookLabel else "Reading",
+                        text = if (hasExternalSource && dataState.error != null) {
+                            "Data error: ${dataState.error}"
+                        } else if (bookLabel.isNotBlank()) {
+                            bookLabel
+                        } else {
+                            "Reading"
+                        },
                         style = EInkTypography.CardTitle.copy(
                             fontSize = if (compact) 13.sp else 15.sp,
                             fontWeight = FontWeight.Medium

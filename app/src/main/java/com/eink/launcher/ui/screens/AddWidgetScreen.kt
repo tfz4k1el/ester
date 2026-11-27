@@ -226,31 +226,45 @@ fun AddWidgetScreen(
                         out
                     }
 
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentPadding = PaddingValues(bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(rows) { rowSpecs ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                for (spec in rowSpecs) {
-                                    BuiltInPreviewTile(
-                                        spec = spec,
-                                        deviceStatus = deviceStatus,
-                                        sampleCardData = sampleCardData,
-                                        sampleMonthData = sampleMonthData,
-                                        sampleWeatherData = sampleWeatherData,
-                                        onClick = { onSelectBuiltIn(spec.type) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                if (!rowSpecs.first().fullWidth && rowSpecs.size == 1) {
-                                    Spacer(modifier = Modifier.weight(1f))
+                    if (rows.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            EInkText(
+                                text = "No matching built-in widgets.",
+                                style = EInkTypography.Body
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentPadding = PaddingValues(bottom = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(rows) { rowSpecs ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    for (spec in rowSpecs) {
+                                        BuiltInPreviewTile(
+                                            spec = spec,
+                                            deviceStatus = deviceStatus,
+                                            sampleCardData = sampleCardData,
+                                            sampleMonthData = sampleMonthData,
+                                            sampleWeatherData = sampleWeatherData,
+                                            onClick = { onSelectBuiltIn(spec.type) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (!rowSpecs.first().fullWidth && rowSpecs.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
@@ -288,7 +302,9 @@ fun AddWidgetScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     for (provider in rowProviders) {
-                                        val preview = remember(provider) { widgetPreviewLoader(provider) }
+                                        val preview = remember(provider.providerInfo.provider) {
+                                            widgetPreviewLoader(provider)
+                                        }
                                         EInkCard(
                                             onClick = { onSelectAndroidWidget(provider) },
                                             modifier = Modifier.weight(1f)
@@ -350,36 +366,53 @@ fun AddWidgetScreen(
                         if (query.isBlank()) installedApps
                         else installedApps.filter { it.label.contains(query, ignoreCase = true) }
                     }
-                    val appRows = remember(filteredApps) { filteredApps.chunked(3) }
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentPadding = PaddingValues(bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(appRows) { rowApps ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                for (app in rowApps) {
-                                    val icon = remember(app) { appIconLoader(app) }
-                                    EInkCard(
-                                        onClick = { onSelectShortcut(app) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(104.dp)
-                                    ) {
-                                        AppShortcutWidget(
-                                            title = app.label,
-                                            packageName = app.packageName,
-                                            appIcon = icon
-                                        )
+                    if (filteredApps.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            EInkText(
+                                text = "No matching apps found.",
+                                style = EInkTypography.Body
+                            )
+                        }
+                    } else {
+                        val appRows = remember(filteredApps) { filteredApps.chunked(3) }
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentPadding = PaddingValues(bottom = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(appRows) { rowApps ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    for (app in rowApps) {
+                                        val icon = remember(app.packageName, app.activityName, appIconLoader) {
+                                            appIconLoader(app)
+                                        }
+                                        EInkCard(
+                                            onClick = { onSelectShortcut(app) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(104.dp)
+                                        ) {
+                                            AppShortcutWidget(
+                                                title = app.label,
+                                                packageName = app.packageName,
+                                                appIcon = icon,
+                                                monochromeTint = false
+                                            )
+                                        }
                                     }
-                                }
-                                repeat(3 - rowApps.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
+                                    repeat(3 - rowApps.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }

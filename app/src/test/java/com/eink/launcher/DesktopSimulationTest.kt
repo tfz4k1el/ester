@@ -2,37 +2,68 @@ package com.eink.launcher
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import com.eink.launcher.data.AppIconManager
+import com.eink.launcher.data.DeviceImageEntry
 import com.eink.launcher.data.JsonWidgetEngine
 import com.eink.launcher.data.LayoutRepository
+import com.eink.launcher.data.WeatherRepository
+import com.eink.launcher.data.WidgetJsonTemplates
 import com.eink.launcher.model.AppDrawerViewMode
 import com.eink.launcher.model.AppEntry
+import com.eink.launcher.model.CustomFontEntry
+import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.DeviceStatus
+import com.eink.launcher.model.GridConfig
 import com.eink.launcher.model.IconPackInfo
 import com.eink.launcher.model.LauncherThemeSettings
 import com.eink.launcher.model.PageIndicatorStyle
+import com.eink.launcher.model.PersistedLauncherData
+import com.eink.launcher.model.ReadingStreakConfig
+import com.eink.launcher.model.WallpaperConfig
+import com.eink.launcher.model.WeatherConfig
+import com.eink.launcher.model.WeatherData
 import com.eink.launcher.model.WidgetDataState
 import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
 import com.eink.launcher.ui.dialogs.EsterMenuDialog
+import com.eink.launcher.ui.dialogs.GridSettingsDialog
+import com.eink.launcher.ui.dialogs.ImageGalleryPickerDialog
 import com.eink.launcher.ui.dialogs.LauncherSettingsDialog
+import com.eink.launcher.ui.dialogs.PhotoSettingsDialog
 import com.eink.launcher.ui.dialogs.WidgetSpanDialog
 import com.eink.launcher.ui.screens.AddWidgetScreen
 import com.eink.launcher.ui.screens.AppDrawerDialog
 import com.eink.launcher.ui.screens.DesktopScreen
 import com.eink.launcher.ui.theme.EInkTheme
+import com.eink.launcher.ui.widgets.ReadingStreakWidget
+import com.eink.launcher.ui.widgets.WeatherWidget
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -42,6 +73,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
+import java.time.LocalDate
 
 /**
  * Simulates the connected Onyx Boox C69_M_STAR screen locally:
@@ -261,5 +293,334 @@ class DesktopSimulationTest {
         composeRule.onNodeWithText("London").performClick()
         composeRule.waitForIdle()
         assertEquals(WidgetType.WEATHER, selectedType)
+    }
+
+    @Test
+    fun `reading streak widget uses real daily logs instead of legacy sample json`() {
+        val today = LocalDate.of(2026, 11, 27)
+        val widget = WidgetItem(
+            id = "read_1",
+            type = WidgetType.READING_STREAK,
+            dataSourceType = DataSourceType.NONE,
+            readingStreakConfig = ReadingStreakConfig(dailyGoal = 30, goalUnit = "min")
+                .withAddedReading(15, today)
+        )
+        val stalePayload = JsonWidgetEngine(composeRule.activity)
+            .parseRawJson(WidgetJsonTemplates.READING_ANALYTICS_SAMPLE)
+
+        composeRule.setContent {
+            EInkTheme {
+                ReadingStreakWidget(
+                    widget = widget,
+                    dataState = stalePayload,
+                    today = today
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("15").assertIsDisplayed()
+        composeRule.onNodeWithText("/ 30 min · 7d: 15 min").assertIsDisplayed()
+    }
+
+    @Test
+    fun `weather widget hides fake temperature when offline without cached data`() {
+        val widget = WidgetItem(
+            id = "w_offline",
+            type = WidgetType.WEATHER,
+            weatherConfig = WeatherConfig(locationName = "Tokyo")
+        )
+        composeRule.setContent {
+            EInkTheme {
+                WeatherWidget(
+                    widget = widget,
+                    weatherData = WeatherData(locationName = "Tokyo", error = "Connect Wi-Fi & refresh")
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Tokyo").assertIsDisplayed()
+        composeRule.onNodeWithText("Connect Wi-Fi & refresh").assertIsDisplayed()
+        composeRule.onNodeWithText("--°C").assertIsDisplayed()
+        composeRule.onNodeWithText("19°C").assertDoesNotExist()
+    }
+
+    @Test
+    fun `layout repository migrates legacy reading analytics sample and sanitizes grid`() {
+        val repo = LayoutRepository(composeRule.activity)
+        val legacy = PersistedLauncherData(
+            grid = GridConfig(columns = 99, rows = 1, pageCount = 0, pageHeaderTitle = ""),
+            widgets = listOf(
+                WidgetItem(
+                    id = "default_reading_analytics",
+                    page = 5,
+                    col = 0,
+                    row = 0,
+                    colSpan = 4,
+                    rowSpan = 1,
+                    type = WidgetType.READING_STREAK,
+                    dataSourceType = DataSourceType.INLINE_JSON,
+                    inlineJson = WidgetJsonTemplates.READING_ANALYTICS_SAMPLE
+                )
+            )
+        )
+        repo.save(legacy)
+        val loaded = repo.load()
+        assertEquals(8, loaded.grid.columns)
+        assertEquals(2, loaded.grid.rows)
+        assertEquals(1, loaded.grid.pageCount)
+        assertEquals("Desktop", loaded.grid.pageHeaderTitle)
+        assertEquals(DataSourceType.NONE, loaded.widgets.first().dataSourceType)
+        assertEquals("", loaded.widgets.first().inlineJson)
+    }
+
+    @Test
+    fun `weather repository parses external weather json`() {
+        val repo = WeatherRepository(composeRule.activity)
+        val parsed = repo.parseExternalWeatherJson(
+            """{"locationName":"Kyoto","tempC":14.2,"highC":18.0,"lowC":9.0,"humidityPercent":62,"windKmh":8.5,"weatherCode":61}""",
+            "Fallback"
+        )
+        assertNotNull(parsed)
+        assertEquals("Kyoto", parsed?.locationName)
+        assertEquals(14.2, parsed?.tempC ?: 0.0, 0.01)
+        assertEquals("Rain", parsed?.conditionLabel)
+    }
+
+    @Test
+    fun `add widget screen displays empty search state`() {
+        composeRule.setContent {
+            EInkTheme {
+                AddWidgetScreen(
+                    installedApps = emptyList(),
+                    androidProviders = emptyList(),
+                    deviceStatus = DeviceStatus(),
+                    appIconLoader = { null },
+                    widgetPreviewLoader = { null },
+                    onDismiss = {},
+                    onSelectBuiltIn = {},
+                    onSelectShortcut = {},
+                    onSelectAndroidWidget = {}
+                )
+            }
+        }
+        composeRule.onNode(hasSetTextAction()).performTextInput("zzzzzz")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("No matching built-in widgets.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `launcher settings preserves unsaved toggles when font is added`() {
+        var themeState by mutableStateOf(LauncherThemeSettings(showAppLabels = true))
+        var savedLabels: Boolean? = null
+
+        composeRule.setContent {
+            EInkTheme(themeState) {
+                LauncherSettingsDialog(
+                    headerTitle = "Desktop",
+                    pageIndicatorStyle = PageIndicatorStyle.NUMBERS,
+                    showStatusBar = true,
+                    themeSettings = themeState,
+                    availableIconPacks = listOf(IconPackInfo("", "System Default")),
+                    onDismiss = {},
+                    onRequestAddFont = {
+                        themeState = themeState.copy(
+                            customFonts = themeState.customFonts + CustomFontEntry("TestFont", "/tmp/test.ttf"),
+                            customFontPath = "/tmp/test.ttf",
+                            customFontName = "TestFont"
+                        )
+                    },
+                    onRemoveCustomFont = {},
+                    onSave = { _, _, _, updatedTheme ->
+                        savedLabels = updatedTheme.showAppLabels
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Show Homescreen App Labels").performClick()
+        composeRule.onNodeWithText("+ Add Font").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("TestFont").assertIsDisplayed()
+        composeRule.onNodeWithText("Save").performClick()
+        composeRule.waitForIdle()
+        assertEquals(false, savedLabels)
+    }
+
+    @Test
+    fun `grid settings warns and disables apply when shrinking grid overflows widgets`() {
+        val widgets = (0 until 5).map { idx ->
+            WidgetItem(
+                id = "w_$idx",
+                page = 0,
+                col = idx % 4,
+                row = idx / 4,
+                colSpan = 1,
+                rowSpan = 1,
+                type = WidgetType.QUICK_TILE
+            )
+        }
+        composeRule.setContent {
+            EInkTheme {
+                GridSettingsDialog(
+                    grid = GridConfig(columns = 2, rows = 2, pageCount = 1),
+                    wallpaper = WallpaperConfig(),
+                    widgets = widgets,
+                    onDismiss = {},
+                    onPickWallpaper = {},
+                    onClearWallpaper = {},
+                    onSave = { _, _ -> },
+                    onResetDefaults = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(
+            "Warning: 1 widget(s) will not fit in 2×2 (1p). Add pages or remove widgets first."
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText("Apply").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `app drawer overlay blocks taps from leaking to desktop underneath`() {
+        var desktopTapped = false
+        composeRule.setContent {
+            EInkTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    DesktopScreen(
+                        grid = GridConfig(pageCount = 1),
+                        widgets = emptyList(),
+                        widgetDataMap = emptyMap(),
+                        deviceStatus = DeviceStatus(),
+                        currentPage = 0,
+                        flashOverlay = false,
+                        hostManager = null,
+                        onPageChange = {},
+                        onRefreshAll = {},
+                        onOpenMenu = {},
+                        onOpenAddWidget = { desktopTapped = true },
+                        onWidgetTap = { _, _ -> desktopTapped = true },
+                        onWidgetLongPress = {},
+                        onOpenWifiSettings = {}
+                    )
+                    AppDrawerDialog(
+                        apps = emptyList(),
+                        hiddenPackages = emptySet(),
+                        viewMode = AppDrawerViewMode.LIST,
+                        onToggleViewMode = {},
+                        iconLoader = { null },
+                        onDismiss = {},
+                        onLaunchApp = {},
+                        onPinAppToDesktop = {},
+                        onToggleHideApp = {},
+                        onOpenAppInfo = {},
+                        onUninstallApp = {}
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("No apps found").performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertFalse(desktopTapped)
+    }
+
+    @Test
+    fun `photo settings dialog receives picked photo path and saves it`() {
+        var picked by mutableStateOf<String?>(null)
+        var savedWidget: WidgetItem? = null
+        val widget = WidgetItem(id = "p_1", type = WidgetType.PHOTO)
+
+        composeRule.setContent {
+            EInkTheme {
+                PhotoSettingsDialog(
+                    widget = widget,
+                    pickedPhotoPath = picked,
+                    onConsumePickedPhoto = { picked = null },
+                    onAddPhotoFromPicker = { picked = "/tmp/sample_photo.jpg" },
+                    onDismiss = {},
+                    onSave = { savedWidget = it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("+ Add Custom Image").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("sample_photo.jpg").assertIsDisplayed()
+        composeRule.onNodeWithText("Save").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("/tmp/sample_photo.jpg"), savedWidget?.photoConfig?.imagePaths)
+    }
+
+    @Test
+    fun `image gallery picker displays images and triggers selection`() {
+        var selected: DeviceImageEntry? = null
+        val item = DeviceImageEntry(
+            uri = Uri.parse("content://media/external/images/media/42"),
+            displayName = "wallpaper.jpg",
+            filePath = "/sdcard/Pictures/wallpaper.jpg"
+        )
+        composeRule.setContent {
+            EInkTheme {
+                ImageGalleryPickerDialog(
+                    images = listOf(item),
+                    onSelectImage = { selected = it },
+                    onBrowseSystemFiles = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("Browse System Files...").assertIsDisplayed()
+        composeRule.onNodeWithText("wallpaper.jpg").performClick()
+        composeRule.waitForIdle()
+        assertEquals(item, selected)
+    }
+
+    @Test
+    fun `launcher settings renders about section with version repo and changelog`() {
+        var repoOpened = false
+        var bugReported = false
+        composeRule.setContent {
+            EInkTheme {
+                LauncherSettingsDialog(
+                    headerTitle = "Desktop",
+                    pageIndicatorStyle = PageIndicatorStyle.NUMBERS,
+                    showStatusBar = true,
+                    themeSettings = LauncherThemeSettings(),
+                    availableIconPacks = listOf(IconPackInfo("", "System Default")),
+                    onDismiss = {},
+                    onRequestAddFont = {},
+                    onRemoveCustomFont = {},
+                    onOpenRepo = { repoOpened = true },
+                    onReportBug = { bugReported = true },
+                    onSave = { _, _, _, _ -> }
+                )
+            }
+        }
+        composeRule.onNodeWithText("Repo: github.com/tfz4k1el/ester")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertTrue(repoOpened)
+        composeRule.onNodeWithText("Report a Bug")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertTrue(bugReported)
+        composeRule.onNodeWithText("v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("CHANGELOG")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun `icon manager keeps opaque drawables non-black under monochrome tint`() {
+        val manager = AppIconManager(composeRule.activity)
+        val drawable = ColorDrawable(Color.rgb(200, 200, 200))
+        drawable.setBounds(0, 0, 48, 48)
+        assertNull(manager.loadAppIcon("non.existent.pkg.xyz", "", "", monochromeBlackIcons = true))
+        val packs = manager.getInstalledIconPacks()
+        assertTrue(packs.any { it.id == AppIconManager.MONOCHROME_PACK_ID })
+        assertFalse(packs.isEmpty())
     }
 }

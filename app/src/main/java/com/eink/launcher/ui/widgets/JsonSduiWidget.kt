@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,9 +114,11 @@ private fun RenderJsonBlock(block: JsonBlock) {
                 EInkText(
                     text = block.left.orEmpty(),
                     style = EInkTypography.Body.copy(fontWeight = FontWeight.Medium),
-                    maxLines = 1
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 if (!block.right.isNullOrBlank()) {
+                    Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
                             .border(1.dp, EInkColors.Black, smallShape)
@@ -135,7 +139,7 @@ private fun RenderJsonBlock(block: JsonBlock) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f, fill = false)) {
                     if (!block.label.isNullOrBlank()) {
                         EInkText(text = block.label, style = EInkTypography.Caption, maxLines = 1)
                     }
@@ -146,6 +150,7 @@ private fun RenderJsonBlock(block: JsonBlock) {
                     )
                 }
                 if (!block.detail.isNullOrBlank()) {
+                    Spacer(Modifier.width(8.dp))
                     EInkText(text = block.detail, style = EInkTypography.Caption, maxLines = 1)
                 }
             }
@@ -186,20 +191,24 @@ private fun RenderJsonBlock(block: JsonBlock) {
             val filled = (block.filled ?: 0).coerceIn(0, total)
             val cols = (block.cols ?: 7).coerceIn(1, 14)
             val rows = ceil(total.toDouble() / cols).toInt()
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                for (r in 0 until rows) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        for (c in 0 until cols) {
-                            val idx = r * cols + c
-                            if (idx < total) {
-                                val isFilled = idx < filled
-                                Box(
-                                    modifier = Modifier
-                                        .size(11.dp)
-                                        .clip(smallShape)
-                                        .background(if (isFilled) EInkColors.Black else EInkColors.White)
-                                        .border(1.dp, EInkColors.Black, smallShape)
-                                )
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val gap = 3.dp
+                val cellSize = ((maxWidth - gap * (cols - 1)) / cols).coerceIn(6.dp, 11.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                    for (r in 0 until rows) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                            for (c in 0 until cols) {
+                                val idx = r * cols + c
+                                if (idx < total) {
+                                    val isFilled = idx < filled
+                                    Box(
+                                        modifier = Modifier
+                                            .size(cellSize)
+                                            .clip(smallShape)
+                                            .background(if (isFilled) EInkColors.Black else EInkColors.White)
+                                            .border(1.dp, EInkColors.Black, smallShape)
+                                    )
+                                }
                             }
                         }
                     }

@@ -1,5 +1,6 @@
 package com.eink.launcher.ui.dialogs
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,17 +8,24 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -27,11 +35,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.eink.launcher.data.BitmapHelper
+import com.eink.launcher.data.DeviceImageEntry
 import com.eink.launcher.data.GeoCityResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.eink.launcher.model.AppEntry
 import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.HabitConfig
@@ -43,6 +59,7 @@ import com.eink.launcher.model.ReadingStreakConfig
 import com.eink.launcher.model.WeatherConfig
 import com.eink.launcher.model.WeatherUnit
 import com.eink.launcher.model.WidgetItem
+import com.eink.launcher.model.WidgetType
 import com.eink.launcher.ui.components.EInkButton
 import com.eink.launcher.ui.components.EInkDialogFrame
 import com.eink.launcher.ui.components.EInkDivider
@@ -50,6 +67,7 @@ import com.eink.launcher.ui.components.EInkText
 import com.eink.launcher.ui.theme.EInkColors
 import com.eink.launcher.ui.theme.EInkTypography
 import com.eink.launcher.ui.theme.LocalEInkShapes
+import com.eink.launcher.ui.theme.LocalEInkThemeConfig
 import com.eink.launcher.ui.widgets.HabitHeatmapCell
 import kotlinx.coroutines.launch
 import java.io.File
@@ -64,6 +82,16 @@ fun EInkTextInput(
     modifier: Modifier = Modifier
 ) {
     val smallShape = LocalEInkShapes.current.smallBoxCorner
+    val themeCfg = LocalEInkThemeConfig.current
+    val inputFontSize = if (EInkTypography.Body.fontSize != TextUnit.Unspecified) {
+        EInkTypography.Body.fontSize * themeCfg.textScale
+    } else {
+        EInkTypography.Body.fontSize
+    }
+    val inputStyle = EInkTypography.Body.copy(
+        fontSize = inputFontSize,
+        fontFamily = themeCfg.fontFamily ?: EInkTypography.Body.fontFamily
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -71,19 +99,24 @@ fun EInkTextInput(
             .border(1.dp, EInkColors.Black, smallShape)
             .padding(10.dp)
     ) {
-        if (value.isEmpty()) {
-            EInkText(
-                text = placeholder,
-                style = EInkTypography.Body.copy(color = EInkColors.MidGray)
-            )
-        }
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = singleLine,
-            textStyle = EInkTypography.Body,
+            textStyle = inputStyle,
             cursorBrush = SolidColor(EInkColors.Black),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
+            decorationBox = { innerTextField ->
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (value.isEmpty()) {
+                        EInkText(
+                            text = placeholder,
+                            style = EInkTypography.Body.copy(color = EInkColors.MidGray)
+                        )
+                    }
+                    innerTextField()
+                }
+            }
         )
     }
 }
@@ -92,14 +125,24 @@ fun EInkTextInput(
 fun DataFileLinkDialog(
     widget: WidgetItem,
     availableStorageFiles: List<File>,
+    pickedFileUri: String? = null,
+    onConsumePickedFile: () -> Unit = {},
     onBrowseStorageFile: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (WidgetItem) -> Unit
 ) {
-    var title by remember(widget.id, widget.title) { mutableStateOf(widget.title) }
-    var sourceType by remember(widget.id, widget.dataSourceType) { mutableStateOf(widget.dataSourceType) }
-    var location by remember(widget.id, widget.dataSourceLocation) { mutableStateOf(widget.dataSourceLocation) }
+    var title by remember(widget.id) { mutableStateOf(widget.title) }
+    var sourceType by remember(widget.id) { mutableStateOf(widget.dataSourceType) }
+    var location by remember(widget.id) { mutableStateOf(widget.dataSourceLocation) }
     val smallShape = LocalEInkShapes.current.smallBoxCorner
+
+    LaunchedEffect(pickedFileUri) {
+        if (!pickedFileUri.isNullOrBlank()) {
+            sourceType = DataSourceType.LOCAL_FILE
+            location = pickedFileUri
+            onConsumePickedFile()
+        }
+    }
 
     EInkDialogFrame(
         title = "Link Data File",
@@ -129,7 +172,7 @@ fun DataFileLinkDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ChoiceChip(
-                        label = "Storage File",
+                        label = "File",
                         selected = sourceType == DataSourceType.LOCAL_FILE,
                         onClick = { sourceType = DataSourceType.LOCAL_FILE },
                         modifier = Modifier.weight(1f)
@@ -138,14 +181,24 @@ fun DataFileLinkDialog(
                         label = "Built-in",
                         selected = sourceType == DataSourceType.NONE || sourceType == DataSourceType.INLINE_JSON,
                         onClick = {
-                            sourceType = if (widget.inlineJson.isNotBlank()) DataSourceType.INLINE_JSON else DataSourceType.NONE
+                            sourceType = if (widget.type == WidgetType.JSON_CARD && widget.inlineJson.isNotBlank()) {
+                                DataSourceType.INLINE_JSON
+                            } else {
+                                DataSourceType.NONE
+                            }
                         },
                         modifier = Modifier.weight(1f)
                     )
                     ChoiceChip(
-                        label = "Web Link",
+                        label = "Web",
                         selected = sourceType == DataSourceType.HTTP_URL,
                         onClick = { sourceType = DataSourceType.HTTP_URL },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ChoiceChip(
+                        label = "Push",
+                        selected = sourceType == DataSourceType.BROADCAST_PUSH,
+                        onClick = { sourceType = DataSourceType.BROADCAST_PUSH },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -153,7 +206,7 @@ fun DataFileLinkDialog(
 
             if (sourceType == DataSourceType.LOCAL_FILE) {
                 EInkText(
-                    text = "Pick a data file from device storage or place files in Documents/ester/.",
+                    text = "Use Browse Storage to pick a JSON file (recommended on Android 11+), or select from Documents/ester/.",
                     style = EInkTypography.Caption
                 )
                 EInkButton(
@@ -190,8 +243,20 @@ fun DataFileLinkDialog(
                     EInkTextInput(
                         value = location,
                         onValueChange = { location = it },
-                        placeholder = "https://example.com/widget-data",
+                        placeholder = "https://example.com/widget-data.json",
                         singleLine = true
+                    )
+                }
+            } else if (sourceType == DataSourceType.BROADCAST_PUSH) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, EInkColors.Black, smallShape)
+                        .padding(10.dp)
+                ) {
+                    EInkText(
+                        text = "Send broadcast com.eink.launcher.ACTION_UPDATE_WIDGET with widget_id=\"${widget.id}\" and json=\"{...}\".",
+                        style = EInkTypography.Caption
                     )
                 }
             } else {
@@ -246,6 +311,7 @@ fun WeatherSettingsDialog(
     var unit by remember(widget.id) { mutableStateOf(initial.unit) }
     var results by remember { mutableStateOf<List<GeoCityResult>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
+    var hasSearched by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     EInkDialogFrame(
@@ -276,11 +342,15 @@ fun WeatherSettingsDialog(
                 EInkButton(
                     label = if (searching) "..." else "Find",
                     onClick = {
-                        if (!searching) {
+                        if (!searching && query.isNotBlank()) {
                             searching = true
                             scope.launch {
-                                results = onSearchCity(query)
-                                searching = false
+                                try {
+                                    results = onSearchCity(query)
+                                    hasSearched = true
+                                } finally {
+                                    searching = false
+                                }
                             }
                         }
                     }
@@ -307,6 +377,11 @@ fun WeatherSettingsDialog(
                         )
                     }
                 }
+            } else if (hasSearched && !searching) {
+                EInkText(
+                    text = "No cities found. Check Wi-Fi connection or spelling.",
+                    style = EInkTypography.Caption
+                )
             }
 
             EInkText(
@@ -365,19 +440,37 @@ fun WeatherSettingsDialog(
 @Composable
 fun PhotoSettingsDialog(
     widget: WidgetItem,
+    pickedPhotoPath: String? = null,
+    onConsumePickedPhoto: () -> Unit = {},
     onAddPhotoFromPicker: () -> Unit,
+    onCleanupRemovedPhotos: (Collection<String>) -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (WidgetItem) -> Unit
 ) {
     val initial = widget.photoConfig ?: PhotoConfig()
-    var paths by remember(widget.id, initial.imagePaths) { mutableStateOf(initial.imagePaths) }
-    var fillCrop by remember(widget.id, initial.fillCrop) { mutableStateOf(initial.fillCrop) }
-    var grayscale by remember(widget.id, initial.grayscale) { mutableStateOf(initial.grayscale) }
+    val initialPaths = remember(widget.id) { initial.imagePaths }
+    var paths by remember(widget.id) { mutableStateOf(initial.imagePaths) }
+    var addedTempPaths by remember(widget.id) { mutableStateOf<List<String>>(emptyList()) }
+    var fillCrop by remember(widget.id) { mutableStateOf(initial.fillCrop) }
+    var grayscale by remember(widget.id) { mutableStateOf(initial.grayscale) }
     val smallShape = LocalEInkShapes.current.smallBoxCorner
+
+    LaunchedEffect(pickedPhotoPath) {
+        if (!pickedPhotoPath.isNullOrBlank()) {
+            paths = paths + pickedPhotoPath
+            addedTempPaths = addedTempPaths + pickedPhotoPath
+            onConsumePickedPhoto()
+        }
+    }
+
+    val cancelAndCleanup = {
+        onCleanupRemovedPhotos(addedTempPaths)
+        onDismiss()
+    }
 
     EInkDialogFrame(
         title = "Photo Widget",
-        onDismiss = onDismiss
+        onDismiss = cancelAndCleanup
     ) {
         Column(
             modifier = Modifier
@@ -404,6 +497,9 @@ fun PhotoSettingsDialog(
                     style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold)
                 )
                 paths.forEachIndexed { idx, p ->
+                    val thumb = remember(p) {
+                        BitmapHelper.decodeSampledBitmap(p, maxWidthPx = 120, maxHeightPx = 120)
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -412,6 +508,18 @@ fun PhotoSettingsDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (thumb != null) {
+                            Image(
+                                bitmap = thumb,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(smallShape)
+                                    .border(1.dp, EInkColors.Black, smallShape),
+                                contentScale = ContentScale.Crop
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
                         EInkText(
                             text = File(p).name,
                             style = EInkTypography.Caption,
@@ -455,11 +563,13 @@ fun PhotoSettingsDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                EInkButton(label = "Cancel", onClick = onDismiss, modifier = Modifier.weight(1f))
+                EInkButton(label = "Cancel", onClick = cancelAndCleanup, modifier = Modifier.weight(1f))
                 EInkButton(
                     label = "Save",
                     filled = true,
                     onClick = {
+                        val removed = (initialPaths + addedTempPaths).filter { it !in paths }
+                        onCleanupRemovedPhotos(removed)
                         onSave(
                             widget.copy(
                                 photoConfig = initial.copy(
@@ -823,7 +933,7 @@ fun ReadingStreakSettingsDialog(
                     EInkText("Daily Goal", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold))
                     EInkTextInput(
                         value = goalStr,
-                        onValueChange = { goalStr = it.filter { ch -> ch.isDigit() } },
+                        onValueChange = { goalStr = it.filter { ch -> ch.isDigit() }.take(5) },
                         placeholder = "30",
                         singleLine = true
                     )
@@ -944,6 +1054,126 @@ fun ReadingStreakActionDialog(
                     onDismiss()
                     onOpenSettings()
                 },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+fun ImageGalleryPickerDialog(
+    images: List<DeviceImageEntry>,
+    onSelectImage: (DeviceImageEntry) -> Unit,
+    onBrowseSystemFiles: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
+    val rows = remember(images) { images.chunked(3) }
+
+    EInkDialogFrame(
+        title = "Pick Image",
+        onDismiss = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 540.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            EInkButton(
+                label = "Browse System Files...",
+                onClick = onBrowseSystemFiles,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (images.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .border(1.dp, EInkColors.Black, smallShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EInkText(
+                        text = "No gallery images found. Tap Browse System Files above.",
+                        style = EInkTypography.Caption,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 420.dp),
+                    contentPadding = PaddingValues(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(rows, key = { row -> row.joinToString("|") { it.uri.toString() } }) { rowImages ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            for (img in rowImages) {
+                                val thumbState = remember(img.uri) { mutableStateOf<ImageBitmap?>(null) }
+                                LaunchedEffect(img.uri) {
+                                    thumbState.value = withContext(Dispatchers.IO) {
+                                        BitmapHelper.decodeUriThumbnail(context, img.uri, 240)
+                                            ?: BitmapHelper.decodeSampledBitmap(img.filePath, 240, 240)
+                                    }
+                                }
+                                val interaction = remember(img.uri) { MutableInteractionSource() }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(smallShape)
+                                        .border(1.2.dp, EInkColors.Black, smallShape)
+                                        .clickable(
+                                            interactionSource = interaction,
+                                            indication = null
+                                        ) { onSelectImage(img) }
+                                        .padding(4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f)
+                                            .background(EInkColors.LightGray),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        val bmp = thumbState.value
+                                        if (bmp != null) {
+                                            Image(
+                                                bitmap = bmp,
+                                                contentDescription = img.displayName,
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                        } else {
+                                            EInkText("...", style = EInkTypography.Caption)
+                                        }
+                                    }
+                                    EInkText(
+                                        text = img.displayName,
+                                        style = EInkTypography.Caption.copy(fontSize = 10.sp),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            repeat(3 - rowImages.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            EInkButton(
+                label = "Cancel",
+                onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth()
             )
         }

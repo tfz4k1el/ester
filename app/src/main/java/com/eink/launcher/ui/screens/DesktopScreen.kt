@@ -1,6 +1,5 @@
 package com.eink.launcher.ui.screens
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,20 +21,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.eink.launcher.data.BitmapHelper
 import com.eink.launcher.data.WidgetHostManager
 import com.eink.launcher.model.DeviceStatus
 import com.eink.launcher.model.GridConfig
@@ -74,7 +75,7 @@ import com.eink.launcher.ui.widgets.PhotoWidget
 import com.eink.launcher.ui.widgets.QuickTileWidget
 import com.eink.launcher.ui.widgets.ReadingStreakWidget
 import com.eink.launcher.ui.widgets.WeatherWidget
-import java.io.File
+import java.time.LocalDate
 import kotlin.math.abs
 
 @Composable
@@ -103,21 +104,23 @@ fun DesktopScreen(
     onOpenEsterMenu: () -> Unit = {},
     onHabitStatusChange: (WidgetItem, HabitStatus) -> Unit = { _, _ -> }
 ) {
-    val pageWidgets = remember(widgets, currentPage) {
-        widgets.filter { it.page == currentPage }
+    val safePage = currentPage.coerceIn(0, (grid.pageCount - 1).coerceAtLeast(0))
+    val pageWidgets = remember(widgets, safePage) {
+        widgets.filter { it.page == safePage }
+    }
+    val today = remember(deviceStatus.todayIso) {
+        runCatching { LocalDate.parse(deviceStatus.todayIso) }.getOrElse { LocalDate.now() }
     }
     val wallpaperBitmap = remember(wallpaper.imagePath) {
-        if (wallpaper.imagePath.isNotBlank() && File(wallpaper.imagePath).exists()) {
-            runCatching { BitmapFactory.decodeFile(wallpaper.imagePath)?.asImageBitmap() }.getOrNull()
-        } else {
-            null
-        }
+        BitmapHelper.decodeSampledBitmap(wallpaper.imagePath, maxWidthPx = 1600, maxHeightPx = 1600)
     }
     val grayscaleFilter = remember(wallpaper.grayscale) {
         if (wallpaper.grayscale) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
     }
     val swipeThresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
     val cardShape = LocalEInkShapes.current.cardCorner
+    val currentPageState by rememberUpdatedState(safePage)
+    val onPageChangeState by rememberUpdatedState(onPageChange)
 
     Box(
         modifier = modifier
@@ -165,16 +168,19 @@ fun DesktopScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     EInkText(
                         text = grid.pageHeaderTitle.ifBlank { "Desktop" },
-                        style = EInkTypography.HeaderTitle.copy(fontSize = 23.sp)
+                        style = EInkTypography.HeaderTitle.copy(fontSize = 23.sp),
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (grid.pageCount > 1) {
                         PageIndicatorControls(
-                            currentPage = currentPage,
+                            currentPage = safePage,
                             pageCount = grid.pageCount,
                             style = grid.pageIndicatorStyle,
                             onPageChange = onPageChange
@@ -204,27 +210,36 @@ fun DesktopScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .pointerInput(currentPage, grid.pageCount) {
+                    .pointerInput(grid.pageCount) {
                         if (grid.pageCount <= 1) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             var totalDx = 0f
                             var totalDy = 0f
+                            var triggered = false
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) break
+                                if (!change.pressed) {
+                                    if (triggered) change.consume()
+                                    break
+                                }
+                                if (triggered) {
+                                    change.consume()
+                                    continue
+                                }
                                 val delta = change.position - change.previousPosition
                                 totalDx += delta.x
                                 totalDy += delta.y
                                 if (abs(totalDx) > swipeThresholdPx && abs(totalDx) > abs(totalDy) * 1.35f) {
                                     change.consume()
-                                    if (totalDx < 0 && currentPage < grid.pageCount - 1) {
-                                        onPageChange(currentPage + 1)
-                                    } else if (totalDx > 0 && currentPage > 0) {
-                                        onPageChange(currentPage - 1)
+                                    triggered = true
+                                    val pageNow = currentPageState
+                                    if (totalDx < 0 && pageNow < grid.pageCount - 1) {
+                                        onPageChangeState(pageNow + 1)
+                                    } else if (totalDx > 0 && pageNow > 0) {
+                                        onPageChangeState(pageNow - 1)
                                     }
-                                    break
                                 }
                             }
                         }
@@ -252,7 +267,7 @@ fun DesktopScreen(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             EInkText(
-                                text = "Page ${currentPage + 1} is empty",
+                                text = "Page ${safePage + 1} is empty",
                                 style = EInkTypography.CardTitle
                             )
                             Spacer(Modifier.height(4.dp))
@@ -279,7 +294,7 @@ fun DesktopScreen(
                                 onLongClick = { onWidgetLongPress(widget) }
                             ) {
                                 when (widget.type) {
-                                    WidgetType.CALENDAR -> CalendarWidget()
+                                    WidgetType.CALENDAR -> CalendarWidget(today = today)
                                     WidgetType.CLOCK -> ClockWidget(deviceStatus = deviceStatus)
                                     WidgetType.WEATHER -> WeatherWidget(
                                         widget = widget,
@@ -288,6 +303,7 @@ fun DesktopScreen(
                                     WidgetType.PHOTO -> PhotoWidget(widget = widget)
                                     WidgetType.HABIT_TRACKER -> HabitTrackerWidget(
                                         widget = widget,
+                                        today = today,
                                         onSetTodayStatus = { status -> onHabitStatusChange(widget, status) }
                                     )
                                     WidgetType.QUICK_TILE -> {
@@ -301,10 +317,11 @@ fun DesktopScreen(
                                     }
                                     WidgetType.READING_STREAK -> ReadingStreakWidget(
                                         widget = widget,
-                                        dataState = dataState
+                                        dataState = dataState,
+                                        today = today
                                     )
-                                    WidgetType.MONTH_PROGRESS -> MonthProgressWidget(dataState = dataState)
-                                    WidgetType.MOON_PHASE -> MoonPhaseWidget(dataState = dataState)
+                                    WidgetType.MONTH_PROGRESS -> MonthProgressWidget(dataState = dataState, today = today)
+                                    WidgetType.MOON_PHASE -> MoonPhaseWidget(dataState = dataState, today = today)
                                     WidgetType.JSON_CARD -> JsonSduiWidget(
                                         widget = widget,
                                         dataState = dataState

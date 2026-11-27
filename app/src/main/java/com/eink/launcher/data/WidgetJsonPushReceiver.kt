@@ -6,6 +6,7 @@ import android.content.Intent
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import java.io.File
 
 object WidgetPushBus {
     private val _updates = MutableSharedFlow<String>(extraBufferCapacity = 32)
@@ -25,7 +26,13 @@ class WidgetJsonPushReceiver : BroadcastReceiver() {
 
         val engine = JsonWidgetEngine(context)
         runCatching {
-            engine.pushedWidgetFile(widgetId).writeText(jsonPayload)
+            val target = engine.pushedWidgetFile(widgetId)
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.writeText(jsonPayload)
+            if (!tmp.renameTo(target)) {
+                target.writeText(jsonPayload)
+                tmp.delete()
+            }
             WidgetPushBus.notifyUpdated(widgetId)
         }
     }

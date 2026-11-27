@@ -1,25 +1,37 @@
 package com.eink.launcher.data
 
+import android.Manifest
 import android.app.role.RoleManager
+import android.content.ComponentName
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Process
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import com.eink.launcher.model.AppEntry
 import com.eink.launcher.model.DeviceStatus
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+data class DeviceImageEntry(
+    val uri: Uri,
+    val displayName: String,
+    val filePath: String
+)
 
 class AppRepository(private val context: Context) {
 
@@ -60,13 +72,37 @@ class AppRepository(private val context: Context) {
             .sortedBy { it.label.lowercase(Locale.getDefault()) }
     }
 
-    fun launchApp(packageName: String): Boolean {
-        val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-        return runCatching {
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
+    fun launchApp(packageName: String, activityName: String = ""): Boolean {
+        val intent = context.packageManager.getLaunchIntentForPackage(packageName)
+        if (intent != null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            val launched = runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (launched) return true
+        }
+        val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        if (launcherApps != null) {
+            val targetActivity = activityName.ifBlank {
+                runCatching {
+                    launcherApps.getActivityList(packageName, Process.myUserHandle())
+                        .firstOrNull()?.componentName?.className
+                }.getOrNull().orEmpty()
+            }
+            if (targetActivity.isNotBlank()) {
+                return runCatching {
+                    launcherApps.startMainActivity(
+                        ComponentName(packageName, targetActivity),
+                        Process.myUserHandle(),
+                        null,
+                        null
+                    )
+                    true
+                }.getOrDefault(false)
+            }
+        }
+        return false
     }
 
     fun openAppInfo(packageName: String) {
@@ -155,6 +191,58 @@ class AppRepository(private val context: Context) {
         }.getOrNull()
     }
 
+    fun hasImageReadPermission(): Boolean {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun imageReadPermissionName(): String {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+    }
+
+    fun loadDeviceImages(limit: Int = 120): List<DeviceImageEntry> {
+        val results = mutableListOf<DeviceImageEntry>()
+        runCatching {
+            val projection = arrayOf(
+                MediaStore.Images.Media._ID,
+                MediaStore.Images.Media.DISPLAY_NAME,
+                MediaStore.Images.Media.DATA,
+                MediaStore.Images.Media.SIZE
+            )
+            val sortOrder = "${MediaStore.Images.Media.DATE_MODIFIED} DESC, ${MediaStore.Images.Media._ID} DESC"
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                null,
+                null,
+                sortOrder
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+                val dataCol = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
+                while (cursor.moveToNext() && results.size < limit) {
+                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 1L
+                    if (size <= 0L) continue
+                    val id = cursor.getLong(idCol)
+                    val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                    val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty().ifBlank { "image_$id.jpg" } else "image_$id.jpg"
+                    val path = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
+                    results += DeviceImageEntry(uri = uri, displayName = name, filePath = path)
+                }
+            }
+        }
+        return results
+    }
+
     fun persistReadPermission(uri: Uri) {
         runCatching {
             context.contentResolver.takePersistableUriPermission(
@@ -187,10 +275,34 @@ class AppRepository(private val context: Context) {
             timeText = now.format(timeFmt),
             clock24Text = now.format(clock24Fmt),
             dateShortText = now.format(dateFmt),
+            todayIso = now.toLocalDate().toString(),
             batteryPercent = pct.coerceIn(0, 100),
             isCharging = charging,
             wifiConnected = wifiOn
         )
+    }
+
+    fun isFontUriOrFile(uri: Uri, displayName: String, copiedFile: File): Boolean {
+        val lower = displayName.lowercase(Locale.ROOT)
+        val mime = runCatching { context.contentResolver.getType(uri).orEmpty().lowercase(Locale.ROOT) }.getOrDefault("")
+        val looksLikeFontMeta = lower.endsWith(".ttf") || lower.endsWith(".otf") || mime.contains("font")
+        val hasFontMagic = runCatching {
+            copiedFile.inputStream().use { input ->
+                val header = ByteArray(4)
+                if (input.read(header) < 4) return@use false
+                val b0 = header[0].toInt() and 0xFF
+                val b1 = header[1].toInt() and 0xFF
+                val b2 = header[2].toInt() and 0xFF
+                val b3 = header[3].toInt() and 0xFF
+                val tag = String(header, Charsets.US_ASCII)
+                (b0 == 0x00 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) ||
+                    tag == "OTTO" ||
+                    tag == "true" ||
+                    tag == "ttcf"
+            }
+        }.getOrDefault(false)
+        if (!looksLikeFontMeta && !hasFontMagic) return false
+        return hasFontMagic && runCatching { Typeface.createFromFile(copiedFile) }.getOrNull() != null
     }
 
     fun isSystemPackage(packageName: String): Boolean {

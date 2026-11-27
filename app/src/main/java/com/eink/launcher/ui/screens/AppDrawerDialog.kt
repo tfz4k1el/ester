@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
@@ -43,8 +45,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.eink.launcher.model.AppDrawerViewMode
 import com.eink.launcher.model.AppEntry
-import com.eink.launcher.ui.components.ArrowDownIcon
-import com.eink.launcher.ui.components.ArrowUpIcon
 import com.eink.launcher.ui.components.CloseIcon
 import com.eink.launcher.ui.components.EInkButton
 import com.eink.launcher.ui.components.EInkDialogFrame
@@ -52,6 +52,7 @@ import com.eink.launcher.ui.components.EInkDivider
 import com.eink.launcher.ui.components.EInkIconButton
 import com.eink.launcher.ui.components.EInkText
 import com.eink.launcher.ui.components.GridViewIcon
+import com.eink.launcher.ui.components.HorizontalScrollControls
 import com.eink.launcher.ui.components.ListViewIcon
 import com.eink.launcher.ui.components.MoreDotsIcon
 import com.eink.launcher.ui.dialogs.EInkTextInput
@@ -84,6 +85,15 @@ fun AppDrawerDialog(
     val scope = rememberCoroutineScope()
     var listViewportHeightPx by remember { mutableStateOf(600f) }
 
+    val installedHiddenCount = remember(apps, hiddenPackages) {
+        apps.count { it.packageName in hiddenPackages }
+    }
+    LaunchedEffect(installedHiddenCount) {
+        if (installedHiddenCount == 0 && showHidden) {
+            showHidden = false
+        }
+    }
+
     val filtered = remember(apps, hiddenPackages, query, showHidden) {
         apps.filter { app ->
             val hiddenMatch = if (showHidden) true else app.packageName !in hiddenPackages
@@ -101,8 +111,23 @@ fun AppDrawerDialog(
         modifier = Modifier
             .fillMaxSize()
             .background(EInkColors.White)
-            .padding(14.dp)
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    }
+                }
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp)
+        ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Top bar: Title + Grid/List toggle + Hidden toggle + Close
                 Row(
@@ -118,9 +143,9 @@ fun AppDrawerDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (hiddenPackages.isNotEmpty()) {
+                        if (installedHiddenCount > 0 || showHidden) {
                             EInkButton(
-                                label = if (showHidden) "All" else "Hidden (${hiddenPackages.size})",
+                                label = if (showHidden) "All" else "Hidden ($installedHiddenCount)",
                                 onClick = { showHidden = !showHidden }
                             )
                         }
@@ -185,7 +210,7 @@ fun AppDrawerDialog(
                                     listViewportHeightPx = size.height.toFloat()
                                 }
                             },
-                        contentPadding = PaddingValues(bottom = 108.dp),
+                            contentPadding = PaddingValues(bottom = 64.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (viewMode == AppDrawerViewMode.LIST) {
@@ -296,79 +321,32 @@ fun AppDrawerDialog(
                 }
             }
 
-            // Floating Up & Down instant scroll navigation buttons
+            // Floating Up & Down instant scroll navigation buttons (horizontally stacked)
             if (filtered.isNotEmpty()) {
-                Column(
+                HorizontalScrollControls(
+                    canScrollUp = listState.canScrollBackward,
+                    canScrollDown = listState.canScrollForward,
+                    onScrollUp = {
+                        scope.launch {
+                            listState.scroll {
+                                scrollBy(-(listViewportHeightPx * 0.85f).coerceAtLeast(200f))
+                            }
+                        }
+                    },
+                    onScrollDown = {
+                        scope.launch {
+                            listState.scroll {
+                                scrollBy((listViewportHeightPx * 0.85f).coerceAtLeast(200f))
+                            }
+                        }
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 4.dp, bottom = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val canUp = listState.canScrollBackward
-                    val canDown = listState.canScrollForward
-                    val upInteraction = remember { MutableInteractionSource() }
-                    val downInteraction = remember { MutableInteractionSource() }
-
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(smallShape)
-                            .background(EInkColors.White)
-                            .border(
-                                1.5.dp,
-                                if (canUp) EInkColors.Black else EInkColors.MidGray,
-                                smallShape
-                            )
-                            .clickable(
-                                enabled = canUp,
-                                interactionSource = upInteraction,
-                                indication = null
-                            ) {
-                                scope.launch {
-                                    listState.scroll {
-                                        scrollBy(-(listViewportHeightPx * 0.85f).coerceAtLeast(200f))
-                                    }
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ArrowUpIcon(
-                            size = 20.dp,
-                            color = if (canUp) EInkColors.Black else EInkColors.MidGray
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(smallShape)
-                            .background(EInkColors.White)
-                            .border(
-                                1.5.dp,
-                                if (canDown) EInkColors.Black else EInkColors.MidGray,
-                                smallShape
-                            )
-                            .clickable(
-                                enabled = canDown,
-                                interactionSource = downInteraction,
-                                indication = null
-                            ) {
-                                scope.launch {
-                                    listState.scroll {
-                                        scrollBy((listViewportHeightPx * 0.85f).coerceAtLeast(200f))
-                                    }
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ArrowDownIcon(
-                            size = 20.dp,
-                            color = if (canDown) EInkColors.Black else EInkColors.MidGray
-                        )
-                    }
-                }
+                        .padding(end = 4.dp, bottom = 4.dp)
+                )
             }
         }
+    }
 
     val optionApp = selectedAppForOptions
     if (optionApp != null) {

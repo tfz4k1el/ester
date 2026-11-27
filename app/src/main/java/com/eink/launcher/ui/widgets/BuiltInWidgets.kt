@@ -50,8 +50,10 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 
 @Composable
-fun CalendarWidget(modifier: Modifier = Modifier) {
-    val today = remember { LocalDate.now() }
+fun CalendarWidget(
+    today: LocalDate = LocalDate.now(),
+    modifier: Modifier = Modifier
+) {
     val ym = remember(today) { YearMonth.from(today) }
     val daysInMonth = ym.lengthOfMonth()
     val firstDayCol = ym.atDay(1).dayOfWeek.value % 7
@@ -68,6 +70,8 @@ fun CalendarWidget(modifier: Modifier = Modifier) {
         val compact = maxWidth < 170.dp || maxHeight < 150.dp
         val headerFont = if (compact) 11.sp else 13.sp
         val dayFont = if (compact) 10.sp else 12.sp
+        val cellLimit = min(maxWidth / 7f, (maxHeight - 20.dp) / weekRows)
+        val dayBoxSize = cellLimit.coerceIn(12.dp, if (compact) 18.dp else 22.dp)
 
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -112,7 +116,7 @@ fun CalendarWidget(modifier: Modifier = Modifier) {
                             if (valid) {
                                 Box(
                                     modifier = Modifier
-                                        .size(if (compact) 18.dp else 22.dp)
+                                        .size(dayBoxSize)
                                         .background(
                                             if (isToday) EInkColors.Black else Color.Transparent,
                                             smallShape
@@ -143,6 +147,7 @@ fun ClockWidget(
     deviceStatus: DeviceStatus,
     modifier: Modifier = Modifier
 ) {
+    val textScale = com.eink.launcher.ui.theme.LocalEInkThemeConfig.current.textScale
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -150,11 +155,12 @@ fun ClockWidget(
         contentAlignment = Alignment.Center
     ) {
         val minDim = min(maxWidth, maxHeight)
-        val clockSize = when {
-            minDim < 120.dp -> 28.sp
-            minDim < 180.dp -> 42.sp
-            else -> 54.sp
+        val rawClockSize = when {
+            minDim < 120.dp -> 28f
+            minDim < 180.dp -> 42f
+            else -> 54f
         }
+        val clockSize = (rawClockSize / textScale.coerceAtLeast(1f)).sp
         val dateSize = if (minDim < 140.dp) 12.sp else 16.sp
 
         Column(
@@ -211,9 +217,9 @@ fun EInkProgressBar(progress: Float, modifier: Modifier = Modifier) {
 @Composable
 fun MonthProgressWidget(
     dataState: WidgetDataState,
+    today: LocalDate = LocalDate.now(),
     modifier: Modifier = Modifier
 ) {
-    val today = remember { LocalDate.now() }
     val ym = remember(today) { YearMonth.from(today) }
     val payload = dataState.payload
     val smallShape = LocalEInkShapes.current.smallBoxCorner
@@ -245,13 +251,15 @@ fun MonthProgressWidget(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 EInkText(
-                    text = label,
+                    text = if (dataState.error != null) "Source error" else label,
                     style = EInkTypography.CardTitle.copy(
                         fontSize = if (this@BoxWithConstraints.maxWidth < 160.dp) 13.sp else 16.sp,
                         fontWeight = FontWeight.Normal
                     ),
-                    maxLines = 1
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(Modifier.width(6.dp))
                 EInkText(
                     text = "$pct%",
                     style = EInkTypography.CardTitle.copy(
@@ -297,14 +305,14 @@ fun MonthProgressWidget(
 @Composable
 fun MoonPhaseWidget(
     dataState: WidgetDataState,
+    today: LocalDate = LocalDate.now(),
     modifier: Modifier = Modifier
 ) {
-    val today = remember { LocalDate.now() }
     val computed = remember(today) { MoonCalculator.calculate(today) }
     val payload = dataState.payload
 
     val dateLabel = payload?.dateLabel ?: today.format(DateTimeFormatter.ofPattern("MM-dd", Locale.US))
-    val phaseName = payload?.phaseName ?: computed.phaseName
+    val phaseName = dataState.error ?: payload?.phaseName ?: computed.phaseName
     val cycleFraction = payload?.phaseFraction ?: computed.cycleFraction
     val moonrise = payload?.moonrise ?: computed.moonrise
     val moonset = payload?.moonset ?: computed.moonset
@@ -441,7 +449,7 @@ fun AppShortcutWidget(
     packageName: String,
     appIcon: ImageBitmap? = null,
     showLabel: Boolean = true,
-    monochromeTint: Boolean = true,
+    monochromeTint: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val badge = remember(title, packageName) {

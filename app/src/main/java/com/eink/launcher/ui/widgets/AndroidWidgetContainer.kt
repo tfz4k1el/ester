@@ -29,10 +29,15 @@ fun AndroidWidgetContainer(
 ) {
     val context = LocalContext.current
     DisposableEffect(widget.appWidgetId, onLongPress) {
-        if (widget.appWidgetId >= 0) {
-            hostManager.registerLongPress(widget.appWidgetId, onLongPress)
+        val id = widget.appWidgetId
+        if (id >= 0) {
+            hostManager.registerLongPress(id, onLongPress)
         }
-        onDispose { }
+        onDispose {
+            if (id >= 0) {
+                hostManager.unregisterLongPress(id)
+            }
+        }
     }
 
     BoxWithConstraints(

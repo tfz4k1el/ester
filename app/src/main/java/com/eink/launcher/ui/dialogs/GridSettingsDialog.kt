@@ -25,9 +25,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.eink.launcher.domain.GridSolver
 import com.eink.launcher.model.GridConfig
 import com.eink.launcher.model.WallpaperConfig
 import com.eink.launcher.model.WallpaperScaleMode
+import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.ui.components.EInkButton
 import com.eink.launcher.ui.components.EInkDialogFrame
 import com.eink.launcher.ui.components.EInkDivider
@@ -43,25 +45,30 @@ import kotlin.math.roundToInt
 fun GridSettingsDialog(
     grid: GridConfig,
     wallpaper: WallpaperConfig,
+    widgets: List<WidgetItem> = emptyList(),
     onDismiss: () -> Unit,
     onPickWallpaper: () -> Unit,
     onClearWallpaper: () -> Unit,
     onSave: (GridConfig, WallpaperConfig) -> Unit,
     onResetDefaults: () -> Unit
 ) {
-    var cols by remember(grid) { mutableIntStateOf(grid.columns) }
-    var rows by remember(grid) { mutableIntStateOf(grid.rows) }
-    var pages by remember(grid) { mutableIntStateOf(grid.pageCount) }
-    var showStatusBar by remember(grid) { mutableStateOf(grid.showCustomStatusBar) }
-    var refreshFlash by remember(grid) { mutableStateOf(grid.fullRefreshFlash) }
+    var cols by remember { mutableIntStateOf(grid.columns) }
+    var rows by remember { mutableIntStateOf(grid.rows) }
+    var pages by remember { mutableIntStateOf(grid.pageCount) }
+    var showStatusBar by remember { mutableStateOf(grid.showCustomStatusBar) }
+    var refreshFlash by remember { mutableStateOf(grid.fullRefreshFlash) }
 
-    var scaleMode by remember(wallpaper) { mutableStateOf(wallpaper.scaleMode) }
-    var grayscale by remember(wallpaper) { mutableStateOf(wallpaper.grayscale) }
-    var dimPercent by remember(wallpaper) {
+    var scaleMode by remember { mutableStateOf(wallpaper.scaleMode) }
+    var grayscale by remember { mutableStateOf(wallpaper.grayscale) }
+    var dimPercent by remember {
         mutableIntStateOf(((wallpaper.dimAlpha * 100f).roundToInt() / 20) * 20)
     }
 
     val hasWallpaper = wallpaper.imagePath.isNotBlank() && File(wallpaper.imagePath).exists()
+    val overflowCount = remember(widgets, cols, rows, pages) {
+        if (widgets.isEmpty()) 0
+        else (widgets.size - GridSolver.normalizeAllWidgets(widgets, cols, rows, pages).size).coerceAtLeast(0)
+    }
 
     EInkDialogFrame(
         title = "Wallpaper & Grid",
@@ -156,6 +163,13 @@ fun GridSettingsDialog(
                 onToggle = { refreshFlash = !refreshFlash }
             )
 
+            if (overflowCount > 0) {
+                EInkText(
+                    text = "Warning: $overflowCount widget(s) will not fit in ${cols}×${rows} (${pages}p). Add pages or remove widgets first.",
+                    style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold, color = EInkColors.Black)
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -163,6 +177,7 @@ fun GridSettingsDialog(
                 EInkButton(
                     label = "Apply",
                     filled = true,
+                    enabled = overflowCount == 0,
                     onClick = {
                         onSave(
                             grid.copy(

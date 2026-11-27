@@ -9,6 +9,7 @@ import com.eink.launcher.model.JsonKeyValue
 import com.eink.launcher.model.JsonWidgetPayload
 import com.eink.launcher.model.WidgetDataState
 import com.eink.launcher.model.WidgetItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -16,7 +17,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -130,11 +133,16 @@ class JsonWidgetEngine(private val context: Context? = null) {
                 }
                 if (loc.startsWith("content://") && context != null) {
                     return@withContext runCatching {
-                        context.contentResolver.openInputStream(Uri.parse(loc))?.bufferedReader()?.use {
-                            parseRawJson(it.readText(), now)
+                        context.contentResolver.openInputStream(Uri.parse(loc))?.use { stream ->
+                            parseRawJson(readBoundedText(stream), now)
                         } ?: WidgetDataState(error = "Cannot open URI: $loc", lastUpdatedEpochMs = now)
-                    }.getOrElse {
-                        WidgetDataState(error = it.message ?: "Read failed", lastUpdatedEpochMs = now)
+                    }.getOrElse { err ->
+                        val msg = if (err is SecurityException) {
+                            "File access expired — re-pick file"
+                        } else {
+                            err.message ?: "Read failed"
+                        }
+                        WidgetDataState(error = msg, lastUpdatedEpochMs = now)
                     }
                 }
                 val file = resolveFilePath(loc)
@@ -171,19 +179,37 @@ class JsonWidgetEngine(private val context: Context? = null) {
                 requestMethod = "GET"
                 connectTimeout = 6000
                 readTimeout = 6000
+                instanceFollowRedirects = true
                 setRequestProperty("Accept", "application/json")
             }
             val code = conn.responseCode
             if (code !in 200..299) {
                 WidgetDataState(error = "HTTP $code", lastUpdatedEpochMs = timestamp)
             } else {
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val body = readBoundedText(conn.inputStream)
                 parseRawJson(body, timestamp)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             WidgetDataState(error = e.message ?: "Network error", lastUpdatedEpochMs = timestamp)
         } finally {
             conn?.disconnect()
+        }
+    }
+
+    private fun readBoundedText(input: InputStream, maxBytes: Int = 1_048_576): String {
+        return input.use { stream ->
+            val buf = ByteArray(8192)
+            val out = ByteArrayOutputStream()
+            var total = 0
+            while (total < maxBytes) {
+                val n = stream.read(buf, 0, minOf(buf.size, maxBytes - total))
+                if (n <= 0) break
+                out.write(buf, 0, n)
+                total += n
+            }
+            out.toString(Charsets.UTF_8.name())
         }
     }
 

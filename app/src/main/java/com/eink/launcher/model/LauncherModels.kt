@@ -236,7 +236,7 @@ data class GridConfig(
     val rows: Int = 5,
     val pageCount: Int = 2,
     val showCustomStatusBar: Boolean = true,
-    val fullRefreshFlash: Boolean = false,
+    val fullRefreshFlash: Boolean = true,
     val pageHeaderTitle: String = "Desktop",
     val pageIndicatorStyle: PageIndicatorStyle = PageIndicatorStyle.NUMBERS
 )
@@ -349,6 +349,7 @@ data class DeviceStatus(
     val timeText: String = "12:00 PM",
     val clock24Text: String = "12:00",
     val dateShortText: String = "01-01 Mon",
+    val todayIso: String = LocalDate.now().toString(),
     val batteryPercent: Int = 100,
     val isCharging: Boolean = false,
     val wifiConnected: Boolean = false,

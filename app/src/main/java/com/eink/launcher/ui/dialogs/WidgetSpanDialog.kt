@@ -52,11 +52,11 @@ fun WidgetSpanDialog(
     onRefreshWidget: (WidgetItem) -> Unit,
     onRemoveWidget: (WidgetItem) -> Unit
 ) {
-    var colSpan by remember(widget.id) { mutableIntStateOf(widget.colSpan) }
-    var rowSpan by remember(widget.id) { mutableIntStateOf(widget.rowSpan) }
-    var col by remember(widget.id) { mutableIntStateOf(widget.col) }
-    var row by remember(widget.id) { mutableIntStateOf(widget.row) }
-    var page by remember(widget.id) { mutableIntStateOf(widget.page) }
+    var colSpan by remember(widget.id) { mutableIntStateOf(widget.colSpan.coerceIn(1, grid.columns)) }
+    var rowSpan by remember(widget.id) { mutableIntStateOf(widget.rowSpan.coerceIn(1, grid.rows)) }
+    var col by remember(widget.id) { mutableIntStateOf(widget.col.coerceIn(0, (grid.columns - 1).coerceAtLeast(0))) }
+    var row by remember(widget.id) { mutableIntStateOf(widget.row.coerceIn(0, (grid.rows - 1).coerceAtLeast(0))) }
+    var page by remember(widget.id) { mutableIntStateOf(widget.page.coerceIn(0, (grid.pageCount - 1).coerceAtLeast(0))) }
 
     val candidate = widget.copy(
         page = page,
@@ -222,16 +222,19 @@ fun WidgetSpanDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (hasWidgetSettings) {
+                    val settingsTarget = if (placementCheck is PlacementResult.Valid) effectiveCandidate else widget
                     EInkButton(
                         label = settingsLabel,
-                        onClick = { onOpenWidgetSettings(effectiveCandidate) },
+                        onClick = { onOpenWidgetSettings(settingsTarget) },
                         modifier = Modifier.weight(1f)
                     )
                 }
                 if (hasAndroidConfigure) {
+                    val configTarget = if (placementCheck is PlacementResult.Valid) effectiveCandidate else widget
                     EInkButton(
                         label = "Configure",
-                        onClick = { onConfigureAndroidWidget(effectiveCandidate) },
+                        enabled = !isAddingNew || placementCheck is PlacementResult.Valid,
+                        onClick = { onConfigureAndroidWidget(configTarget) },
                         modifier = Modifier.weight(1f)
                     )
                 }
