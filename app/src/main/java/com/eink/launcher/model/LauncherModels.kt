@@ -218,7 +218,8 @@ data class LauncherThemeSettings(
     val customFontName: String = "System Default",
     val customFonts: List<CustomFontEntry> = emptyList(),
     val cornerRadiusDp: Int = 3,
-    val animationsEnabled: Boolean = false
+    val animationsEnabled: Boolean = false,
+    val transparentWidgetBackground: Boolean = false
 )
 
 @Serializable

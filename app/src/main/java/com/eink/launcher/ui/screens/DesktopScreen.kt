@@ -27,6 +27,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
@@ -100,8 +101,10 @@ fun DesktopScreen(
     wallpaper: WallpaperConfig = WallpaperConfig(),
     showAppLabels: Boolean = true,
     monochromeBlackIcons: Boolean = true,
+    transparentWidgets: Boolean = false,
     appIconLoader: ((String) -> ImageBitmap?)? = null,
     onOpenEsterMenu: () -> Unit = {},
+    onSwipeDown: () -> Unit = {},
     onHabitStatusChange: (WidgetItem, HabitStatus) -> Unit = { _, _ -> }
 ) {
     val safePage = currentPage.coerceIn(0, (grid.pageCount - 1).coerceAtLeast(0))
@@ -121,11 +124,50 @@ fun DesktopScreen(
     val cardShape = LocalEInkShapes.current.cardCorner
     val currentPageState by rememberUpdatedState(safePage)
     val onPageChangeState by rememberUpdatedState(onPageChange)
+    val onSwipeDownState by rememberUpdatedState(onSwipeDown)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(EInkColors.White)
+            .pointerInput(grid.pageCount, swipeThresholdPx) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var triggered = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (triggered) change.consume()
+                            break
+                        }
+                        if (triggered) {
+                            change.consume()
+                            continue
+                        }
+                        if (change.isConsumed) continue
+                        val delta = change.position - change.previousPosition
+                        totalDx += delta.x
+                        totalDy += delta.y
+                        if (grid.pageCount > 1 && abs(totalDx) > swipeThresholdPx && abs(totalDx) > abs(totalDy) * 1.35f) {
+                            change.consume()
+                            triggered = true
+                            val pageNow = currentPageState
+                            if (totalDx < 0 && pageNow < grid.pageCount - 1) {
+                                onPageChangeState(pageNow + 1)
+                            } else if (totalDx > 0 && pageNow > 0) {
+                                onPageChangeState(pageNow - 1)
+                            }
+                        } else if (totalDy > swipeThresholdPx && totalDy > abs(totalDx) * 1.35f) {
+                            change.consume()
+                            triggered = true
+                            onSwipeDownState()
+                        }
+                    }
+                }
+            }
     ) {
         if (wallpaperBitmap != null) {
             Image(
@@ -205,45 +247,11 @@ fun DesktopScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Responsive widget grid with swipe left/right page gesture (zero animation)
+            // Responsive widget grid
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .pointerInput(grid.pageCount) {
-                        if (grid.pageCount <= 1) return@pointerInput
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            var totalDx = 0f
-                            var totalDy = 0f
-                            var triggered = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    if (triggered) change.consume()
-                                    break
-                                }
-                                if (triggered) {
-                                    change.consume()
-                                    continue
-                                }
-                                val delta = change.position - change.previousPosition
-                                totalDx += delta.x
-                                totalDy += delta.y
-                                if (abs(totalDx) > swipeThresholdPx && abs(totalDx) > abs(totalDy) * 1.35f) {
-                                    change.consume()
-                                    triggered = true
-                                    val pageNow = currentPageState
-                                    if (totalDx < 0 && pageNow < grid.pageCount - 1) {
-                                        onPageChangeState(pageNow + 1)
-                                    } else if (totalDx > 0 && pageNow > 0) {
-                                        onPageChangeState(pageNow - 1)
-                                    }
-                                }
-                            }
-                        }
-                    }
             ) {
                 val gap = 10.dp
                 val cols = grid.columns.coerceAtLeast(1)
@@ -256,7 +264,10 @@ fun DesktopScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(EInkColors.White.copy(alpha = 0.85f), cardShape)
+                            .background(
+                                if (transparentWidgets) Color.Transparent else EInkColors.White.copy(alpha = 0.85f),
+                                cardShape
+                            )
                             .border(1.5.dp, EInkColors.Black, cardShape)
                             .clickable(
                                 interactionSource = addInteraction,
@@ -290,6 +301,7 @@ fun DesktopScreen(
                                 modifier = Modifier
                                     .offset(x = xOffset, y = yOffset)
                                     .size(width = wWidth, height = wHeight),
+                                transparent = transparentWidgets,
                                 onClick = { onWidgetTap(widget, dataState) },
                                 onLongClick = { onWidgetLongPress(widget) }
                             ) {

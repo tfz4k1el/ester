@@ -85,6 +85,7 @@ fun EInkText(
 fun EInkCard(
     modifier: Modifier = Modifier,
     border: BorderStroke = EInkShapes.CardBorder,
+    transparent: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
@@ -104,7 +105,7 @@ fun EInkCard(
     Box(
         modifier = modifier
             .clip(cardShape)
-            .background(EInkColors.White)
+            .background(if (transparent) Color.Transparent else EInkColors.White)
             .border(border, cardShape)
             .then(clickMod),
         content = content
@@ -512,36 +513,44 @@ fun ArrowDownIcon(modifier: Modifier = Modifier, size: Dp = 20.dp, color: Color 
 @Composable
 fun RefreshIcon(modifier: Modifier = Modifier, size: Dp = 20.dp) {
     Canvas(modifier = modifier.size(size)) {
-        val stroke = 1.9.dp.toPx()
-        val inset = stroke * 1.6f
+        val stroke = 1.8.dp.toPx()
+        val inset = 2.8.dp.toPx()
         val arcSize = Size(this.size.width - inset * 2, this.size.height - inset * 2)
         drawArc(
             color = EInkColors.Black,
-            startAngle = -35f,
-            sweepAngle = 285f,
+            startAngle = 25f,
+            sweepAngle = 280f,
             useCenter = false,
             topLeft = Offset(inset, inset),
             size = arcSize,
             style = Stroke(width = stroke, cap = StrokeCap.Round)
         )
-        // Crisp triangular arrowhead pointing clockwise at -35 deg
+        // Filled arrowhead tangent to clockwise arc end (305 deg)
         val cx = this.size.width / 2f
         val cy = this.size.height / 2f
         val r = arcSize.width / 2f
-        val rad = Math.toRadians(-35.0)
-        val tipX = cx + (r * kotlin.math.cos(rad)).toFloat()
-        val tipY = cy + (r * kotlin.math.sin(rad)).toFloat()
-        val wing = 4.2.dp.toPx()
+        val endRad = Math.toRadians(305.0)
+        val radX = kotlin.math.cos(endRad).toFloat()
+        val radY = kotlin.math.sin(endRad).toFloat()
+        val tanX = -radY
+        val tanY = radX
+        val baseX = cx + r * radX
+        val baseY = cy + r * radY
+        val tipLen = 3.8.dp.toPx()
+        val halfWing = 3.2.dp.toPx()
         val arrow = Path().apply {
-            moveTo(tipX - wing, tipY - 0.6.dp.toPx())
-            lineTo(tipX + 0.8.dp.toPx(), tipY + 0.6.dp.toPx())
-            lineTo(tipX + 1.2.dp.toPx(), tipY - wing)
+            moveTo(baseX + tanX * tipLen, baseY + tanY * tipLen)
+            lineTo(
+                baseX - tanX * 0.8.dp.toPx() + radX * halfWing,
+                baseY - tanY * 0.8.dp.toPx() + radY * halfWing
+            )
+            lineTo(
+                baseX - tanX * 0.8.dp.toPx() - radX * halfWing,
+                baseY - tanY * 0.8.dp.toPx() - radY * halfWing
+            )
+            close()
         }
-        drawPath(
-            path = arrow,
-            color = EInkColors.Black,
-            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
+        drawPath(path = arrow, color = EInkColors.Black)
     }
 }
 

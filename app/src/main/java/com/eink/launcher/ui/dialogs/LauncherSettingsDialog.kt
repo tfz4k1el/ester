@@ -83,6 +83,7 @@ fun LauncherSettingsDialog(
     var selectedFontPath by remember { mutableStateOf(themeSettings.customFontPath) }
     var selectedFontName by remember { mutableStateOf(themeSettings.customFontName) }
     var cornerRadiusDp by remember { mutableIntStateOf(themeSettings.cornerRadiusDp) }
+    var transparentWidgetBg by remember { mutableStateOf(themeSettings.transparentWidgetBackground) }
 
     var prevFontCount by remember { mutableIntStateOf(themeSettings.customFonts.size) }
     LaunchedEffect(themeSettings.customFonts) {
@@ -154,7 +155,8 @@ fun LauncherSettingsDialog(
                                 customFontPath = selectedFontPath,
                                 customFontName = selectedFontName,
                                 cornerRadiusDp = cornerRadiusDp,
-                                animationsEnabled = false
+                                animationsEnabled = false,
+                                transparentWidgetBackground = transparentWidgetBg
                             )
                         )
                     }
@@ -196,6 +198,11 @@ fun LauncherSettingsDialog(
                     label = "Show Homescreen App Labels",
                     checked = showLabels,
                     onToggle = { showLabels = !showLabels }
+                )
+                SettingToggleRow(
+                    label = "Transparent Widget Background",
+                    checked = transparentWidgetBg,
+                    onToggle = { transparentWidgetBg = !transparentWidgetBg }
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -52,7 +52,8 @@ data class EInkThemeConfig(
     val textScale: Float = 1.0f,
     val iconSizeDp: Int = 44,
     val cornerRadiusDp: Int = 3,
-    val fontFamily: FontFamily? = null
+    val fontFamily: FontFamily? = null,
+    val transparentWidgetBackground: Boolean = false
 )
 
 val LocalEInkThemeConfig = staticCompositionLocalOf { EInkThemeConfig() }
@@ -151,7 +152,8 @@ fun EInkTheme(
             textScale = settings.textScale.coerceIn(0.75f, 1.5f),
             iconSizeDp = settings.iconSizeDp.coerceIn(28, 72),
             cornerRadiusDp = radius,
-            fontFamily = fontFamily
+            fontFamily = fontFamily,
+            transparentWidgetBackground = settings.transparentWidgetBackground
         )
     }
 

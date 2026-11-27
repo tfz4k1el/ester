@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -154,7 +153,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, true)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        applySystemBarVisibility(hideStatusBar = true)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -205,8 +205,8 @@ class MainActivity : ComponentActivity() {
                     window.decorView.postInvalidate()
                 }
 
-                LaunchedEffect(state.layout.grid.showCustomStatusBar) {
-                    applySystemBarVisibility(hideStatusBar = state.layout.grid.showCustomStatusBar)
+                LaunchedEffect(Unit) {
+                    applySystemBarVisibility(hideStatusBar = true)
                 }
 
                 LaunchedEffect(pendingBind) {
@@ -232,12 +232,9 @@ class MainActivity : ComponentActivity() {
 
                 val iconPackId = state.layout.themeSettings.iconPackPackage
                 val monoIcons = state.layout.themeSettings.monochromeBlackIcons
+                val transparentWidgets = state.layout.themeSettings.transparentWidgetBackground
                 val appsByPkg = remember(state.apps) { state.apps.associateBy { it.packageName } }
-                val rootInsetsMod = if (state.layout.grid.showCustomStatusBar) {
-                    Modifier.fillMaxSize().navigationBarsPadding()
-                } else {
-                    Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                }
+                val rootInsetsMod = Modifier.fillMaxSize().navigationBarsPadding()
 
                 Box(modifier = rootInsetsMod) {
                     DesktopScreen(
@@ -249,6 +246,7 @@ class MainActivity : ComponentActivity() {
                         wallpaper = state.layout.wallpaper,
                         showAppLabels = state.layout.themeSettings.showAppLabels,
                         monochromeBlackIcons = false,
+                        transparentWidgets = transparentWidgets,
                         deviceStatus = state.deviceStatus,
                         currentPage = state.currentPage,
                         flashOverlay = state.flashOverlay,
@@ -268,6 +266,7 @@ class MainActivity : ComponentActivity() {
                             viewModel.refreshStatus()
                             showEsterMenu = true
                         },
+                        onSwipeDown = { viewModel.appRepo.expandNotificationsPanel() },
                         onOpenMenu = {
                             viewModel.reloadAppsAndProviders()
                             showAllApps = true
@@ -711,6 +710,13 @@ class MainActivity : ComponentActivity() {
                 true
             }
             else -> super.onKeyDown(keyCode, event)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applySystemBarVisibility(hideStatusBar = true)
         }
     }
 

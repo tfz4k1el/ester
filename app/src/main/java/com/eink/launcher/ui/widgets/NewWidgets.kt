@@ -290,8 +290,7 @@ fun PhotoWidget(
         // Crisp minimalist landscape photo frame (used as preview & empty state)
         Box(
             modifier = modifier
-                .fillMaxSize()
-                .background(EInkColors.White),
+                .fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
             Column(

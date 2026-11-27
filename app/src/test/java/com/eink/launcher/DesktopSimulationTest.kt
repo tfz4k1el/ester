@@ -23,7 +23,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onRoot
 import com.eink.launcher.data.AppIconManager
 import com.eink.launcher.data.DeviceImageEntry
 import com.eink.launcher.data.JsonWidgetEngine
@@ -622,5 +624,63 @@ class DesktopSimulationTest {
         val packs = manager.getInstalledIconPacks()
         assertTrue(packs.any { it.id == AppIconManager.MONOCHROME_PACK_ID })
         assertFalse(packs.isEmpty())
+    }
+
+    @Test
+    fun `launcher settings saves transparent widget background toggle`() {
+        var savedTheme: LauncherThemeSettings? = null
+        composeRule.setContent {
+            EInkTheme {
+                LauncherSettingsDialog(
+                    headerTitle = "Desktop",
+                    pageIndicatorStyle = PageIndicatorStyle.NUMBERS,
+                    showStatusBar = true,
+                    themeSettings = LauncherThemeSettings(),
+                    availableIconPacks = listOf(IconPackInfo("", "System Default")),
+                    onDismiss = {},
+                    onRequestAddFont = {},
+                    onRemoveCustomFont = {},
+                    onSave = { _, _, _, theme -> savedTheme = theme }
+                )
+            }
+        }
+        composeRule.onNodeWithText("Transparent Widget Background")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithText("Save").performClick()
+        composeRule.waitForIdle()
+        assertEquals(true, savedTheme?.transparentWidgetBackground)
+    }
+
+    @Test
+    fun `desktop hides custom status bar when disabled and swipe down opens notifications`() {
+        var swipeDownTriggered = false
+        composeRule.setContent {
+            EInkTheme {
+                DesktopScreen(
+                    grid = GridConfig(showCustomStatusBar = false, pageCount = 1),
+                    widgets = emptyList(),
+                    widgetDataMap = emptyMap(),
+                    deviceStatus = DeviceStatus(timeText = "09:41 AM", batteryPercent = 85),
+                    currentPage = 0,
+                    flashOverlay = false,
+                    hostManager = null,
+                    transparentWidgets = true,
+                    onPageChange = {},
+                    onRefreshAll = {},
+                    onOpenMenu = {},
+                    onOpenAddWidget = {},
+                    onWidgetTap = { _, _ -> },
+                    onWidgetLongPress = {},
+                    onOpenWifiSettings = {},
+                    onSwipeDown = { swipeDownTriggered = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("09:41 AM").assertDoesNotExist()
+        composeRule.onRoot().performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+        assertTrue(swipeDownTriggered)
     }
 }

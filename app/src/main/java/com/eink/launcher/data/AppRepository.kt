@@ -1,6 +1,7 @@
 package com.eink.launcher.data
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.ContentUris
@@ -309,6 +310,17 @@ class AppRepository(private val context: Context) {
         return runCatching {
             val ai = context.packageManager.getApplicationInfo(packageName, 0)
             (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+        }.getOrDefault(false)
+    }
+
+    @SuppressLint("WrongConstant", "PrivateApi")
+    fun expandNotificationsPanel(): Boolean {
+        return runCatching {
+            val service = context.getSystemService("statusbar") ?: return false
+            val statusBarManager = Class.forName("android.app.StatusBarManager")
+            val expand = statusBarManager.getMethod("expandNotificationsPanel")
+            expand.invoke(service)
+            true
         }.getOrDefault(false)
     }
 }
