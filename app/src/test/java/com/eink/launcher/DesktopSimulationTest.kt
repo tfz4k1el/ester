@@ -26,7 +26,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onRoot
+import android.provider.Settings
 import com.eink.launcher.data.AppIconManager
+import com.eink.launcher.data.AppRepository
 import com.eink.launcher.data.DeviceImageEntry
 import com.eink.launcher.data.JsonWidgetEngine
 import com.eink.launcher.data.LayoutRepository
@@ -42,7 +44,10 @@ import com.eink.launcher.model.IconPackInfo
 import com.eink.launcher.model.LauncherThemeSettings
 import com.eink.launcher.model.PageIndicatorStyle
 import com.eink.launcher.model.PersistedLauncherData
+import com.eink.launcher.model.CurrentlyReadingConfig
 import com.eink.launcher.model.ReadingStreakConfig
+import com.eink.launcher.model.StreakConfig
+import com.eink.launcher.model.StreakEntry
 import com.eink.launcher.model.WallpaperConfig
 import com.eink.launcher.model.WeatherConfig
 import com.eink.launcher.model.WeatherData
@@ -59,7 +64,9 @@ import com.eink.launcher.ui.screens.AddWidgetScreen
 import com.eink.launcher.ui.screens.AppDrawerDialog
 import com.eink.launcher.ui.screens.DesktopScreen
 import com.eink.launcher.ui.theme.EInkTheme
+import com.eink.launcher.ui.widgets.CurrentlyReadingWidget
 import com.eink.launcher.ui.widgets.ReadingStreakWidget
+import com.eink.launcher.ui.widgets.StreakWidget
 import com.eink.launcher.ui.widgets.WeatherWidget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -706,7 +713,7 @@ class DesktopSimulationTest {
                     onWidgetTap = { _, _ -> },
                     onWidgetLongPress = {},
                     onOpenWifiSettings = {},
-                    onSwipeDown = { swipeDownTriggered = true }
+                    onSwipeDown = { _ -> swipeDownTriggered = true }
                 )
             }
         }
@@ -715,5 +722,88 @@ class DesktopSimulationTest {
         composeRule.onRoot().performTouchInput { swipeDown() }
         composeRule.waitForIdle()
         assertTrue(swipeDownTriggered)
+    }
+
+    @Test
+    fun `grid settings omits duplicate status bar toggle and default launcher targets default apps`() {
+        val repo = AppRepository(composeRule.activity)
+        assertEquals(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, repo.buildDefaultLauncherIntent().action)
+
+        composeRule.setContent {
+            EInkTheme {
+                GridSettingsDialog(
+                    grid = GridConfig(),
+                    wallpaper = WallpaperConfig(),
+                    widgets = emptyList(),
+                    onDismiss = {},
+                    onPickWallpaper = {},
+                    onClearWallpaper = {},
+                    onSave = { _, _ -> },
+                    onResetDefaults = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Custom E-Ink Status Bar (Time & Battery)").assertDoesNotExist()
+    }
+
+    @Test
+    fun `streak widget renders cleanly matching specs`() {
+        val streakWidget = WidgetItem(
+            id = "w_streak",
+            type = WidgetType.STREAK,
+            colSpan = 4,
+            rowSpan = 3,
+            streakConfig = StreakConfig(
+                items = listOf(
+                    StreakEntry(
+                        id = "s1",
+                        title = "Workout",
+                        currentDays = 90,
+                        targetDays = 120,
+                        startDate = "Jan 1, 2026",
+                        endDate = "May 1, 2026"
+                    )
+                )
+            )
+        )
+        composeRule.setContent {
+            EInkTheme {
+                Box(Modifier.fillMaxSize()) {
+                    StreakWidget(widget = streakWidget, dataState = WidgetDataState())
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("WORKOUT").assertIsDisplayed()
+        composeRule.onNodeWithText("90 / 120 days").assertIsDisplayed()
+        composeRule.onNodeWithText("75%").assertIsDisplayed()
+    }
+
+    @Test
+    fun `currently reading widget renders book details without read button`() {
+        val bookWidget = WidgetItem(
+            id = "w_book",
+            type = WidgetType.CURRENTLY_READING,
+            colSpan = 4,
+            rowSpan = 1,
+            currentlyReadingConfig = CurrentlyReadingConfig(
+                bookTitle = "In a Grove",
+                author = "Ryunosuke Akutagawa",
+                timeLeftLabel = "15 min. to read",
+                progressPercent = 20
+            )
+        )
+        composeRule.setContent {
+            EInkTheme {
+                CurrentlyReadingWidget(widget = bookWidget, dataState = WidgetDataState())
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("In a Grove").assertIsDisplayed()
+        composeRule.onNodeWithText("Ryunosuke Akutagawa").assertIsDisplayed()
+        composeRule.onNodeWithText("15 min. to read").assertIsDisplayed()
+        composeRule.onNodeWithText("20 %").assertIsDisplayed()
+        composeRule.onNodeWithText("Read").assertDoesNotExist()
     }
 }

@@ -147,13 +147,28 @@ class AppRepository(private val context: Context) {
     }
 
     fun buildDefaultLauncherIntent(): Intent {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val rm = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
-            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME) && !rm.isRoleHeld(RoleManager.ROLE_HOME)) {
-                return rm.createRequestRoleIntent(RoleManager.ROLE_HOME)
-            }
+        return Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
-        return Intent(Settings.ACTION_HOME_SETTINGS)
+    }
+
+    fun openDefaultAppsSettings() {
+        val candidates = listOf(
+            Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+            Intent(Settings.ACTION_HOME_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_SETTINGS)
+        )
+        for (intent in candidates) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) return
+        }
+    }
+
+    fun openAccessibilitySettings() {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        }
+        runCatching { context.startActivity(intent) }
     }
 
     fun queryDisplayName(uri: Uri): String {
@@ -314,13 +329,24 @@ class AppRepository(private val context: Context) {
     }
 
     @SuppressLint("WrongConstant", "PrivateApi")
-    fun expandNotificationsPanel(): Boolean {
-        return runCatching {
-            val service = context.getSystemService("statusbar") ?: return false
-            val statusBarManager = Class.forName("android.app.StatusBarManager")
-            val expand = statusBarManager.getMethod("expandNotificationsPanel")
-            expand.invoke(service)
-            true
-        }.getOrDefault(false)
+    fun expandNotificationsPanel(preferControlPanel: Boolean = false): Boolean {
+        if (EsterAccessibilityService.expandPanel(preferControlPanel)) return true
+        val methodOrder = if (preferControlPanel) {
+            listOf("expandSettingsPanel", "expandNotificationsPanel")
+        } else {
+            listOf("expandNotificationsPanel", "expandSettingsPanel")
+        }
+        val service = runCatching { context.getSystemService("statusbar") }.getOrNull() ?: return false
+        val statusBarManager = runCatching { Class.forName("android.app.StatusBarManager") }.getOrNull() ?: return false
+        for (methodName in methodOrder) {
+            val invoked = runCatching {
+                val expand = statusBarManager.getMethod(methodName)
+                expand.isAccessible = true
+                expand.invoke(service)
+                true
+            }.getOrDefault(false)
+            if (invoked) return true
+        }
+        return false
     }
 }

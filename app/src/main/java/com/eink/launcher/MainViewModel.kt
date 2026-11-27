@@ -22,6 +22,7 @@ import com.eink.launcher.domain.GridSolver
 import com.eink.launcher.domain.PlacementResult
 import com.eink.launcher.model.AppDrawerViewMode
 import com.eink.launcher.model.AppEntry
+import com.eink.launcher.model.CurrentlyReadingConfig
 import com.eink.launcher.model.CustomFontEntry
 import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.DeviceStatus
@@ -37,6 +38,7 @@ import com.eink.launcher.model.QuickTileConfig
 import com.eink.launcher.model.QuickTileStatus
 import com.eink.launcher.model.QuickTileType
 import com.eink.launcher.model.ReadingStreakConfig
+import com.eink.launcher.model.StreakConfig
 import com.eink.launcher.model.WallpaperConfig
 import com.eink.launcher.model.WeatherConfig
 import com.eink.launcher.model.WeatherData
@@ -72,6 +74,7 @@ data class PickedFileResult(
 sealed class ImagePickerTarget {
     data object Wallpaper : ImagePickerTarget()
     data class PhotoWidget(val widgetId: String) : ImagePickerTarget()
+    data class BookCover(val widgetId: String) : ImagePickerTarget()
 }
 
 sealed class PendingAndroidBind {
@@ -101,7 +104,8 @@ data class LauncherUiState(
     val weatherDataMap: Map<String, WeatherData> = emptyMap(),
     val quickTileStatusMap: Map<QuickTileType, QuickTileStatus> = emptyMap(),
     val flashOverlay: Boolean = false,
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val statusActionAccessibility: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -418,7 +422,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             photoConfig = if (type == WidgetType.PHOTO) PhotoConfig() else null,
             habitConfig = if (type == WidgetType.HABIT_TRACKER) HabitConfig() else null,
             quickTileConfig = if (type == WidgetType.QUICK_TILE) QuickTileConfig() else null,
-            readingStreakConfig = if (type == WidgetType.READING_STREAK) ReadingStreakConfig() else null
+            readingStreakConfig = if (type == WidgetType.READING_STREAK) ReadingStreakConfig() else null,
+            streakConfig = if (type == WidgetType.STREAK) StreakConfig() else null,
+            currentlyReadingConfig = if (type == WidgetType.CURRENTLY_READING) CurrentlyReadingConfig() else null
         )
         _pendingNewPlacement.value = draft
         return draft
@@ -674,6 +680,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (target) {
             is ImagePickerTarget.Wallpaper -> setWallpaperFromUri(uri)
             is ImagePickerTarget.PhotoWidget -> importPhotoForPicker(target.widgetId, uri)
+            is ImagePickerTarget.BookCover -> importCoverForBookWidget(target.widgetId, uri)
         }
     }
 
@@ -742,8 +749,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteTempFiles(paths: Collection<String>) {
         if (paths.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val referenced = _uiState.value.layout.widgets
-                .flatMap { it.photoConfig?.imagePaths.orEmpty() }
+            val widgets = _uiState.value.layout.widgets
+            val referenced = (widgets.flatMap { it.photoConfig?.imagePaths.orEmpty() } +
+                widgets.mapNotNull { it.currentlyReadingConfig?.coverImagePath?.takeIf { p -> p.isNotBlank() } })
                 .toSet()
             for (path in paths) {
                 if (path !in referenced) {
@@ -757,13 +765,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val dir = File(getApplication<Application>().filesDir, "widget_photos")
             if (!dir.exists() || !dir.isDirectory) return@launch
-            val referenced = widgets
-                .flatMap { it.photoConfig?.imagePaths.orEmpty() }
+            val referenced = (widgets.flatMap { it.photoConfig?.imagePaths.orEmpty() } +
+                widgets.mapNotNull { it.currentlyReadingConfig?.coverImagePath?.takeIf { p -> p.isNotBlank() } })
                 .toSet()
             dir.listFiles()?.forEach { file ->
                 if (file.absolutePath !in referenced) {
                     runCatching { file.delete() }
                 }
+            }
+        }
+    }
+
+    fun importCoverForBookWidget(widgetId: String, uri: Uri) {
+        viewModelScope.launch {
+            val copied = withContext(Dispatchers.IO) {
+                appRepo.copyUriToInternalDir(uri, "widget_photos", appRepo.queryDisplayName(uri))
+            }
+            if (copied == null) {
+                showMessage("Could not load cover image.")
+                return@launch
+            }
+            if (_configuringWidgetId.value == widgetId) {
+                _pickedPhotoEvent.value = PickedPhotoResult(widgetId, copied.absolutePath)
+            } else {
+                val target = findWidgetOrDraftById(widgetId)
+                if (target != null) {
+                    val cfg = target.currentlyReadingConfig ?: CurrentlyReadingConfig()
+                    updateWidgetConfig(target.copy(currentlyReadingConfig = cfg.copy(coverImagePath = copied.absolutePath)))
+                    showMessage("Book cover updated")
+                }
+            }
+        }
+    }
+
+    fun adjustStreakDays(widget: WidgetItem, entryId: String, delta: Int) {
+        val cfg = widget.streakConfig ?: StreakConfig()
+        updateWidgetConfig(widget.copy(streakConfig = cfg.withAdjustedDays(entryId, delta)))
+    }
+
+    fun handleDesktopSwipeDown(preferControlPanel: Boolean) {
+        if (!appRepo.expandNotificationsPanel(preferControlPanel)) {
+            _uiState.update {
+                it.copy(
+                    statusMessage = "Enable 'ester' in Accessibility Settings for swipe-down",
+                    statusActionAccessibility = true
+                )
             }
         }
     }
@@ -871,11 +917,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearStatusMessage() {
-        _uiState.update { it.copy(statusMessage = null) }
+        _uiState.update { it.copy(statusMessage = null, statusActionAccessibility = false) }
     }
 
     private fun showMessage(msg: String) {
-        _uiState.update { it.copy(statusMessage = msg) }
+        _uiState.update { it.copy(statusMessage = msg, statusActionAccessibility = false) }
     }
 
     private fun saveLayout(data: PersistedLauncherData) {

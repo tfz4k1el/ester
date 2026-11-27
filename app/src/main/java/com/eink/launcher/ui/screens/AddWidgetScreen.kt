@@ -39,12 +39,14 @@ import com.eink.launcher.data.InstalledWidgetProvider
 import com.eink.launcher.data.JsonWidgetEngine
 import com.eink.launcher.data.WidgetJsonTemplates
 import com.eink.launcher.model.AppEntry
+import com.eink.launcher.model.CurrentlyReadingConfig
 import com.eink.launcher.model.DeviceStatus
 import com.eink.launcher.model.HabitConfig
 import com.eink.launcher.model.QuickTileConfig
 import com.eink.launcher.model.QuickTileStatus
 import com.eink.launcher.model.QuickTileType
 import com.eink.launcher.model.ReadingStreakConfig
+import com.eink.launcher.model.StreakConfig
 import com.eink.launcher.model.WeatherCondition
 import com.eink.launcher.model.WeatherConfig
 import com.eink.launcher.model.WeatherData
@@ -62,6 +64,7 @@ import com.eink.launcher.ui.theme.LocalEInkShapes
 import com.eink.launcher.ui.widgets.AppShortcutWidget
 import com.eink.launcher.ui.widgets.CalendarWidget
 import com.eink.launcher.ui.widgets.ClockWidget
+import com.eink.launcher.ui.widgets.CurrentlyReadingWidget
 import com.eink.launcher.ui.widgets.HabitTrackerWidget
 import com.eink.launcher.ui.widgets.JsonSduiWidget
 import com.eink.launcher.ui.widgets.MonthProgressWidget
@@ -69,6 +72,7 @@ import com.eink.launcher.ui.widgets.MoonPhaseWidget
 import com.eink.launcher.ui.widgets.PhotoWidget
 import com.eink.launcher.ui.widgets.QuickTileWidget
 import com.eink.launcher.ui.widgets.ReadingStreakWidget
+import com.eink.launcher.ui.widgets.StreakWidget
 import com.eink.launcher.ui.widgets.WeatherWidget
 
 private data class BuiltInPreviewSpec(
@@ -118,6 +122,8 @@ fun AddWidgetScreen(
             BuiltInPreviewSpec(WidgetType.WEATHER, "Local weather", fullWidth = false),
             BuiltInPreviewSpec(WidgetType.PHOTO, "Full-bleed custom photo", fullWidth = false),
             BuiltInPreviewSpec(WidgetType.HABIT_TRACKER, "Minimal habit heatmap", fullWidth = false),
+            BuiltInPreviewSpec(WidgetType.STREAK, "Progress rings & date streaks", fullWidth = true, previewHeight = 200.dp),
+            BuiltInPreviewSpec(WidgetType.CURRENTLY_READING, "Book cover & reading progress", fullWidth = true, previewHeight = 128.dp),
             BuiltInPreviewSpec(WidgetType.READING_STREAK, "Daily goal, streak & 7d bars", fullWidth = true, previewHeight = 112.dp),
             BuiltInPreviewSpec(WidgetType.QUICK_TILE, "Wi-Fi, Bluetooth, Brightness...", fullWidth = false, previewHeight = 126.dp),
             BuiltInPreviewSpec(WidgetType.MONTH_PROGRESS, "Elapsed days matrix", fullWidth = false),
@@ -451,7 +457,9 @@ private fun BuiltInPreviewTile(
                     weatherConfig = WeatherConfig(),
                     habitConfig = HabitConfig(habitName = "Daily Reading", targetDays = 14),
                     quickTileConfig = QuickTileConfig(QuickTileType.WIFI),
-                    readingStreakConfig = ReadingStreakConfig()
+                    readingStreakConfig = ReadingStreakConfig(),
+                    streakConfig = StreakConfig(),
+                    currentlyReadingConfig = CurrentlyReadingConfig()
                 )
             }
             when (spec.type) {
@@ -463,6 +471,16 @@ private fun BuiltInPreviewTile(
                 WidgetType.QUICK_TILE -> QuickTileWidget(
                     widget = previewWidget,
                     status = QuickTileStatus(active = true, stateText = "ON")
+                )
+                WidgetType.STREAK -> StreakWidget(
+                    widget = previewWidget,
+                    dataState = WidgetDataState(),
+                    isPreview = true
+                )
+                WidgetType.CURRENTLY_READING -> CurrentlyReadingWidget(
+                    widget = previewWidget,
+                    dataState = WidgetDataState(),
+                    isPreview = true
                 )
                 WidgetType.READING_STREAK -> ReadingStreakWidget(
                     widget = previewWidget,

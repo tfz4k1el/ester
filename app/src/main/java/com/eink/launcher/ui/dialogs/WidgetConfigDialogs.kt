@@ -49,6 +49,7 @@ import com.eink.launcher.data.GeoCityResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.eink.launcher.model.AppEntry
+import com.eink.launcher.model.CurrentlyReadingConfig
 import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.HabitConfig
 import com.eink.launcher.model.HabitStatus
@@ -56,6 +57,8 @@ import com.eink.launcher.model.PhotoConfig
 import com.eink.launcher.model.QuickTileConfig
 import com.eink.launcher.model.QuickTileType
 import com.eink.launcher.model.ReadingStreakConfig
+import com.eink.launcher.model.StreakConfig
+import com.eink.launcher.model.StreakEntry
 import com.eink.launcher.model.WeatherConfig
 import com.eink.launcher.model.WeatherUnit
 import com.eink.launcher.model.WidgetItem
@@ -63,6 +66,7 @@ import com.eink.launcher.model.WidgetType
 import com.eink.launcher.ui.components.EInkButton
 import com.eink.launcher.ui.components.EInkDialogFrame
 import com.eink.launcher.ui.components.EInkDivider
+import com.eink.launcher.ui.components.EInkStepper
 import com.eink.launcher.ui.components.EInkText
 import com.eink.launcher.ui.theme.EInkColors
 import com.eink.launcher.ui.theme.EInkTypography
@@ -72,6 +76,7 @@ import com.eink.launcher.ui.widgets.HabitHeatmapCell
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.LocalDate
+import java.util.UUID
 
 @Composable
 fun EInkTextInput(
@@ -1176,6 +1181,415 @@ fun ImageGalleryPickerDialog(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth()
             )
+        }
+    }
+}
+
+@Composable
+fun StreakActionDialog(
+    widget: WidgetItem,
+    onDismiss: () -> Unit,
+    onAdjustDays: (entryId: String, delta: Int) -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val cfg = widget.streakConfig ?: StreakConfig()
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
+
+    EInkDialogFrame(
+        title = "Streaks",
+        onDismiss = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (cfg.items.isEmpty()) {
+                EInkText("No streaks configured yet.", style = EInkTypography.Caption)
+            } else {
+                cfg.items.forEach { entry ->
+                    val target = entry.targetDays.coerceAtLeast(1)
+                    val pct = ((entry.currentDays.toFloat() / target) * 100f).toInt().coerceIn(0, 100)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, EInkColors.Black, smallShape)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            EInkText(
+                                text = entry.title.uppercase(),
+                                style = EInkTypography.Body.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f)
+                            )
+                            EInkText(
+                                text = "${entry.currentDays} / $target d ($pct%)",
+                                style = EInkTypography.Caption.copy(color = EInkColors.Black)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            EInkButton(
+                                label = "-1 day",
+                                enabled = entry.currentDays > 0,
+                                onClick = { onAdjustDays(entry.id, -1) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            EInkButton(
+                                label = "+1 day",
+                                filled = true,
+                                enabled = entry.currentDays < target,
+                                onClick = { onAdjustDays(entry.id, 1) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            EInkButton(
+                label = "Edit Streaks & Dates",
+                onClick = {
+                    onDismiss()
+                    onOpenSettings()
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+fun StreakSettingsDialog(
+    widget: WidgetItem,
+    onLinkDataFile: () -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (WidgetItem) -> Unit
+) {
+    val initial = widget.streakConfig ?: StreakConfig()
+    var items by remember(widget.id) { mutableStateOf(initial.items) }
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
+
+    EInkDialogFrame(
+        title = "Streaks Settings",
+        onDismiss = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items.forEachIndexed { index, entry ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.2.dp, EInkColors.Black, smallShape)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        EInkText(
+                            text = "Streak #${index + 1}",
+                            style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold)
+                        )
+                        EInkButton(
+                            label = "Remove",
+                            onClick = {
+                                items = items.filterIndexed { i, _ -> i != index }
+                            }
+                        )
+                    }
+                    EInkTextInput(
+                        value = entry.title,
+                        onValueChange = { txt ->
+                            items = items.mapIndexed { i, cur -> if (i == index) cur.copy(title = txt) else cur }
+                        },
+                        placeholder = "Streak title (e.g. Workout)",
+                        singleLine = true
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            EInkText("Current Days", style = EInkTypography.Caption)
+                            EInkTextInput(
+                                value = entry.currentDays.toString(),
+                                onValueChange = { txt ->
+                                    val digits = txt.filter { it.isDigit() }
+                                    val n = digits.toIntOrNull() ?: 0
+                                    items = items.mapIndexed { i, cur ->
+                                        if (i == index) cur.copy(currentDays = n.coerceAtLeast(0)) else cur
+                                    }
+                                },
+                                placeholder = "0",
+                                singleLine = true
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            EInkText("Goal Days", style = EInkTypography.Caption)
+                            EInkTextInput(
+                                value = entry.targetDays.toString(),
+                                onValueChange = { txt ->
+                                    val digits = txt.filter { it.isDigit() }
+                                    val n = digits.toIntOrNull() ?: 1
+                                    items = items.mapIndexed { i, cur ->
+                                        if (i == index) cur.copy(targetDays = n.coerceAtLeast(1)) else cur
+                                    }
+                                },
+                                placeholder = "30",
+                                singleLine = true
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            EInkText("Start Date", style = EInkTypography.Caption)
+                            EInkTextInput(
+                                value = entry.startDate,
+                                onValueChange = { txt ->
+                                    items = items.mapIndexed { i, cur -> if (i == index) cur.copy(startDate = txt) else cur }
+                                },
+                                placeholder = "Jan 1, 2026",
+                                singleLine = true
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            EInkText("End Date", style = EInkTypography.Caption)
+                            EInkTextInput(
+                                value = entry.endDate,
+                                onValueChange = { txt ->
+                                    items = items.mapIndexed { i, cur -> if (i == index) cur.copy(endDate = txt) else cur }
+                                },
+                                placeholder = "May 1, 2026",
+                                singleLine = true
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (items.size < 4) {
+                EInkButton(
+                    label = "+ Add Streak",
+                    onClick = {
+                        val today = LocalDate.now()
+                        items = items + StreakEntry(
+                            id = "s_${UUID.randomUUID().toString().take(6)}",
+                            title = "New Habit",
+                            currentDays = 0,
+                            targetDays = 30,
+                            startDate = today.toString(),
+                            endDate = today.plusDays(30).toString()
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            EInkButton(
+                label = "Link External JSON (Syncthing / HTTP / Push)",
+                onClick = onLinkDataFile,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EInkButton(label = "Cancel", onClick = onDismiss, modifier = Modifier.weight(1f))
+                EInkButton(
+                    label = "Save",
+                    filled = true,
+                    onClick = {
+                        val cleaned = items.map {
+                            val target = it.targetDays.coerceAtLeast(1)
+                            it.copy(
+                                title = it.title.trim().ifBlank { "Streak" },
+                                targetDays = target,
+                                currentDays = it.currentDays.coerceIn(0, target)
+                            )
+                        }
+                        onSave(widget.copy(streakConfig = StreakConfig(items = cleaned)))
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun CurrentlyReadingSettingsDialog(
+    widget: WidgetItem,
+    pickedCoverPath: String?,
+    onConsumePickedCover: () -> Unit,
+    onPickCoverFromGallery: () -> Unit,
+    onCleanupRemovedCovers: (Collection<String>) -> Unit,
+    onLinkDataFile: () -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (WidgetItem) -> Unit
+) {
+    val initial = widget.currentlyReadingConfig ?: CurrentlyReadingConfig()
+    var bookTitle by remember(widget.id) { mutableStateOf(initial.bookTitle) }
+    var author by remember(widget.id) { mutableStateOf(initial.author) }
+    var timeLeftLabel by remember(widget.id) { mutableStateOf(initial.timeLeftLabel) }
+    var progressPercent by remember(widget.id) { mutableIntStateOf(initial.progressPercent.coerceIn(0, 100)) }
+    var coverPath by remember(widget.id) { mutableStateOf(initial.coverImagePath) }
+    var addedTempCovers by remember(widget.id) { mutableStateOf<List<String>>(emptyList()) }
+    var grayscaleCover by remember(widget.id) { mutableStateOf(initial.grayscaleCover) }
+
+    LaunchedEffect(pickedCoverPath) {
+        if (!pickedCoverPath.isNullOrBlank()) {
+            coverPath = pickedCoverPath
+            addedTempCovers = addedTempCovers + pickedCoverPath
+            onConsumePickedCover()
+        }
+    }
+
+    val cancelAndCleanup = {
+        onCleanupRemovedCovers(addedTempCovers)
+        onDismiss()
+    }
+
+    EInkDialogFrame(
+        title = "Currently Reading",
+        onDismiss = cancelAndCleanup
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                EInkText("Book Title", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold))
+                EInkTextInput(
+                    value = bookTitle,
+                    onValueChange = { bookTitle = it },
+                    placeholder = "In a Grove",
+                    singleLine = true
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                EInkText("Author", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold))
+                EInkTextInput(
+                    value = author,
+                    onValueChange = { author = it },
+                    placeholder = "Ryunosuke Akutagawa",
+                    singleLine = true
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                EInkText("Time Left / Status Line", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold))
+                EInkTextInput(
+                    value = timeLeftLabel,
+                    onValueChange = { timeLeftLabel = it },
+                    placeholder = "15 min. to read",
+                    singleLine = true
+                )
+            }
+
+            EInkStepper(
+                label = "Progress",
+                value = progressPercent,
+                minValue = 0,
+                maxValue = 100,
+                step = 5,
+                onValueChange = { progressPercent = it },
+                suffix = "%"
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EInkButton(
+                    label = if (coverPath.isNotBlank()) "Change Cover" else "Pick Book Cover",
+                    filled = true,
+                    onClick = onPickCoverFromGallery,
+                    modifier = Modifier.weight(1f)
+                )
+                if (coverPath.isNotBlank()) {
+                    EInkButton(
+                        label = "Clear",
+                        onClick = { coverPath = "" }
+                    )
+                }
+            }
+
+            if (coverPath.isNotBlank()) {
+                ChoiceChip(
+                    label = if (grayscaleCover) "E-Ink Grayscale Cover: ON" else "E-Ink Grayscale Cover: OFF",
+                    selected = grayscaleCover,
+                    onClick = { grayscaleCover = !grayscaleCover },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            EInkButton(
+                label = "Link External JSON (Syncthing / HTTP / Push)",
+                onClick = onLinkDataFile,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EInkButton(label = "Cancel", onClick = cancelAndCleanup, modifier = Modifier.weight(1f))
+                EInkButton(
+                    label = "Save",
+                    filled = true,
+                    onClick = {
+                        val unusedTemp = addedTempCovers.filter { it != coverPath }
+                        val oldToDelete = if (initial.coverImagePath.isNotBlank() && initial.coverImagePath != coverPath) {
+                            listOf(initial.coverImagePath) + unusedTemp
+                        } else {
+                            unusedTemp
+                        }
+                        if (oldToDelete.isNotEmpty()) {
+                            onCleanupRemovedCovers(oldToDelete)
+                        }
+                        val cleanTitle = bookTitle.trim().ifBlank { "Untitled Book" }
+                        onSave(
+                            widget.copy(
+                                title = cleanTitle,
+                                currentlyReadingConfig = CurrentlyReadingConfig(
+                                    bookTitle = cleanTitle,
+                                    author = author.trim(),
+                                    timeLeftLabel = timeLeftLabel.trim(),
+                                    progressPercent = progressPercent.coerceIn(0, 100),
+                                    coverImagePath = coverPath,
+                                    grayscaleCover = grayscaleCover
+                                )
+                            )
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }

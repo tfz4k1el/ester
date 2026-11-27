@@ -12,6 +12,8 @@ enum class WidgetType(val displayName: String, val defaultColSpan: Int, val defa
     HABIT_TRACKER("Habit Tracker", 2, 2),
     QUICK_TILE("Quick Tile", 1, 1),
     READING_STREAK("Reading Analytics", 4, 1),
+    STREAK("Streaks", 4, 3),
+    CURRENTLY_READING("Currently Reading", 4, 1),
     MONTH_PROGRESS("Month / Matrix Progress", 2, 2),
     MOON_PHASE("Moon Phase", 2, 2),
     JSON_CARD("Custom JSON Widget", 2, 2),
@@ -151,6 +153,53 @@ data class HabitConfig(
 }
 
 @Serializable
+data class StreakEntry(
+    val id: String = "s_1",
+    val title: String = "Workout",
+    val currentDays: Int = 0,
+    val targetDays: Int = 30,
+    val startDate: String = LocalDate.now().toString(),
+    val endDate: String = LocalDate.now().plusDays(30).toString()
+)
+
+@Serializable
+data class StreakConfig(
+    val items: List<StreakEntry> = listOf(
+        StreakEntry(
+            id = "s_1",
+            title = "Workout",
+            currentDays = 12,
+            targetDays = 30,
+            startDate = LocalDate.now().minusDays(12).toString(),
+            endDate = LocalDate.now().plusDays(18).toString()
+        )
+    )
+) {
+    fun withAdjustedDays(entryId: String, delta: Int): StreakConfig {
+        return copy(
+            items = items.map { entry ->
+                if (entry.id == entryId) {
+                    val safeTarget = entry.targetDays.coerceAtLeast(1)
+                    entry.copy(currentDays = (entry.currentDays + delta).coerceIn(0, safeTarget))
+                } else {
+                    entry
+                }
+            }
+        )
+    }
+}
+
+@Serializable
+data class CurrentlyReadingConfig(
+    val bookTitle: String = "In a Grove",
+    val author: String = "Ryunosuke Akutagawa",
+    val timeLeftLabel: String = "15 min. to read",
+    val progressPercent: Int = 20,
+    val coverImagePath: String = "",
+    val grayscaleCover: Boolean = true
+)
+
+@Serializable
 data class ReadingStreakConfig(
     val dailyGoal: Int = 30,
     val goalUnit: String = "min",
@@ -264,6 +313,8 @@ data class WidgetItem(
     val habitConfig: HabitConfig? = null,
     val quickTileConfig: QuickTileConfig? = null,
     val readingStreakConfig: ReadingStreakConfig? = null,
+    val streakConfig: StreakConfig? = null,
+    val currentlyReadingConfig: CurrentlyReadingConfig? = null,
     val transparentBackground: Boolean? = null
 )
 
@@ -279,10 +330,22 @@ data class PersistedLauncherData(
 )
 
 @Serializable
+data class JsonStreakItem(
+    val title: String = "",
+    val currentDays: Int = 0,
+    val targetDays: Int = 30,
+    val startDate: String = "",
+    val endDate: String = ""
+)
+
+@Serializable
 data class JsonWidgetPayload(
     val version: Int = 1,
     val title: String? = null,
     val subtitle: String? = null,
+    val author: String? = null,
+    val timeLeft: String? = null,
+    val coverPath: String? = null,
     val status: String? = null,
     val progress: Float? = null,
     val total: Int? = null,
@@ -293,6 +356,7 @@ data class JsonWidgetPayload(
     val dailyGoal: Int? = null,
     val goalUnit: String? = null,
     val weeklyMinutes: List<Int> = emptyList(),
+    val streakItems: List<JsonStreakItem> = emptyList(),
     val phaseName: String? = null,
     val phaseFraction: Float? = null,
     val moonrise: String? = null,

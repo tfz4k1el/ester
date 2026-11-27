@@ -241,6 +241,9 @@ class JsonWidgetEngine(private val context: Context? = null) {
                 parsed.dailyGoal != null ||
                 parsed.streak != null ||
                 parsed.weeklyMinutes.isNotEmpty() ||
+                parsed.streakItems.isNotEmpty() ||
+                !parsed.author.isNullOrBlank() ||
+                !parsed.timeLeft.isNullOrBlank() ||
                 !parsed.phaseName.isNullOrBlank() ||
                 parsed.blocks.isNotEmpty()
 

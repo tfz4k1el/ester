@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -39,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import com.eink.launcher.data.BitmapHelper
+import com.eink.launcher.model.CurrentlyReadingConfig
 import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.HabitConfig
 import com.eink.launcher.model.HabitStatus
@@ -46,6 +49,8 @@ import com.eink.launcher.model.PhotoConfig
 import com.eink.launcher.model.QuickTileStatus
 import com.eink.launcher.model.QuickTileType
 import com.eink.launcher.model.ReadingStreakConfig
+import com.eink.launcher.model.StreakConfig
+import com.eink.launcher.model.StreakEntry
 import com.eink.launcher.model.WeatherCondition
 import com.eink.launcher.model.WeatherConfig
 import com.eink.launcher.model.WeatherData
@@ -450,40 +455,9 @@ fun HabitHeatmapCell(
         modifier = Modifier
             .size(size)
             .clip(shape)
-            .background(if (status == HabitStatus.DONE) EInkColors.Black else EInkColors.White)
+            .background(if (status == HabitStatus.DONE) EInkColors.Black else Color.Transparent)
             .border(borderWidth, EInkColors.Black, shape)
-    ) {
-        if (status == HabitStatus.SKIPPED || status == HabitStatus.MISSED) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val pad = this.size.width * 0.24f
-                val stroke = 1.4.dp.toPx()
-                if (status == HabitStatus.SKIPPED) {
-                    drawLine(
-                        color = EInkColors.Black,
-                        start = Offset(pad, this.size.height / 2f),
-                        end = Offset(this.size.width - pad, this.size.height / 2f),
-                        strokeWidth = stroke,
-                        cap = StrokeCap.Round
-                    )
-                } else {
-                    drawLine(
-                        color = EInkColors.Black,
-                        start = Offset(pad, pad),
-                        end = Offset(this.size.width - pad, this.size.height - pad),
-                        strokeWidth = stroke,
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = EInkColors.Black,
-                        start = Offset(this.size.width - pad, pad),
-                        end = Offset(pad, this.size.height - pad),
-                        strokeWidth = stroke,
-                        cap = StrokeCap.Round
-                    )
-                }
-            }
-        }
-    }
+    )
 }
 
 @Composable
@@ -807,6 +781,407 @@ fun ReadingStreakWidget(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StreakWidget(
+    widget: WidgetItem,
+    dataState: WidgetDataState,
+    isPreview: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val cfg = widget.streakConfig ?: StreakConfig()
+    val payload = dataState.payload
+    val hasExternalSource = widget.dataSourceType in setOf(
+        DataSourceType.LOCAL_FILE,
+        DataSourceType.HTTP_URL,
+        DataSourceType.BROADCAST_PUSH
+    )
+    val items = remember(cfg.items, hasExternalSource, payload?.streakItems, isPreview) {
+        when {
+            isPreview -> listOf(
+                StreakEntry(
+                    id = "p1",
+                    title = "WORKOUT",
+                    currentDays = 90,
+                    targetDays = 120,
+                    startDate = "Jan 1, 2026",
+                    endDate = "May 1, 2026"
+                ),
+                StreakEntry(
+                    id = "p2",
+                    title = "SLEEP EARLY",
+                    currentDays = 30,
+                    targetDays = 60,
+                    startDate = "Jan 1, 2026",
+                    endDate = "Feb 1, 2026"
+                )
+            )
+            hasExternalSource && !payload?.streakItems.isNullOrEmpty() -> {
+                payload!!.streakItems.mapIndexed { idx, s ->
+                    StreakEntry(
+                        id = "ext_$idx",
+                        title = s.title,
+                        currentDays = s.currentDays,
+                        targetDays = s.targetDays,
+                        startDate = s.startDate,
+                        endDate = s.endDate
+                    )
+                }
+            }
+            else -> cfg.items
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        val compact = maxHeight < 150.dp
+        val maxItemsToShow = when {
+            maxHeight < 130.dp -> 1
+            maxHeight < 250.dp -> 2
+            else -> 3
+        }
+        val ringSize = when {
+            maxHeight < 130.dp -> 50.dp
+            maxItemsToShow >= 2 && maxHeight < 220.dp -> 52.dp
+            else -> 64.dp
+        }
+        val visibleItems = items.take(maxItemsToShow)
+
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)
+        ) {
+            if (!compact || visibleItems.size <= 1) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Canvas(modifier = Modifier.size(12.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        val flame = Path().apply {
+                            moveTo(w * 0.52f, h * 0.08f)
+                            lineTo(w * 0.84f, h * 0.54f)
+                            lineTo(w * 0.50f, h * 0.92f)
+                            lineTo(w * 0.16f, h * 0.54f)
+                            close()
+                        }
+                        drawPath(flame, color = EInkColors.Black, style = Stroke(width = 1.4.dp.toPx(), join = StrokeJoin.Round))
+                    }
+                    EInkText(
+                        text = if (hasExternalSource && dataState.error != null) {
+                            "Data error: ${dataState.error}"
+                        } else {
+                            "streaks"
+                        },
+                        style = EInkTypography.CardTitle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                        maxLines = 1
+                    )
+                }
+            }
+
+            if (visibleItems.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EInkText("Tap to add streak", style = EInkTypography.Caption)
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    visibleItems.forEach { entry ->
+                        val target = entry.targetDays.coerceAtLeast(1)
+                        val progress = (entry.currentDays.toFloat() / target.toFloat()).coerceIn(0f, 1f)
+                        val pct = (progress * 100f).roundToInt()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(ringSize),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val strokeW = 5.dp.toPx()
+                                    val inset = strokeW / 2f
+                                    val arcSize = Size(size.width - strokeW, size.height - strokeW)
+                                    drawArc(
+                                        color = EInkColors.LightGray,
+                                        startAngle = 0f,
+                                        sweepAngle = 360f,
+                                        useCenter = false,
+                                        topLeft = Offset(inset, inset),
+                                        size = arcSize,
+                                        style = Stroke(width = strokeW)
+                                    )
+                                    if (progress > 0f) {
+                                        drawArc(
+                                            color = EInkColors.Black,
+                                            startAngle = -90f,
+                                            sweepAngle = 360f * progress,
+                                            useCenter = false,
+                                            topLeft = Offset(inset, inset),
+                                            size = arcSize,
+                                            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                                        )
+                                    }
+                                }
+                                EInkText(
+                                    text = "$pct%",
+                                    style = EInkTypography.Body.copy(
+                                        fontSize = if (ringSize < 56.dp) 12.sp else 14.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    maxLines = 1
+                                )
+                            }
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                EInkText(
+                                    text = entry.title.ifBlank { "STREAK" }.uppercase(),
+                                    style = EInkTypography.Body.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.6.sp
+                                    ),
+                                    maxLines = 1
+                                )
+                                EInkText(
+                                    text = "${entry.currentDays} / $target days",
+                                    style = EInkTypography.Caption.copy(
+                                        fontSize = 11.sp,
+                                        color = EInkColors.Black
+                                    ),
+                                    maxLines = 1
+                                )
+                                if (entry.startDate.isNotBlank() || entry.endDate.isNotBlank()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(5.dp)
+                                                    .background(EInkColors.Black, CircleShape)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.2.dp)
+                                                    .height(10.dp)
+                                                    .background(EInkColors.Black)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(5.dp)
+                                                    .background(EInkColors.Black, CircleShape)
+                                            )
+                                        }
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            EInkText(
+                                                text = entry.startDate,
+                                                style = EInkTypography.Caption.copy(fontSize = 9.sp, color = EInkColors.MidGray),
+                                                maxLines = 1
+                                            )
+                                            EInkText(
+                                                text = entry.endDate,
+                                                style = EInkTypography.Caption.copy(fontSize = 9.sp, color = EInkColors.MidGray),
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CurrentlyReadingWidget(
+    widget: WidgetItem,
+    dataState: WidgetDataState,
+    isPreview: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val cfg = widget.currentlyReadingConfig ?: CurrentlyReadingConfig()
+    val payload = dataState.payload
+    val hasExternalSource = widget.dataSourceType in setOf(
+        DataSourceType.LOCAL_FILE,
+        DataSourceType.HTTP_URL,
+        DataSourceType.BROADCAST_PUSH
+    )
+    val useLinked = hasExternalSource && payload != null
+
+    val title: String
+    val author: String
+    val timeLeft: String
+    val progress: Float
+    val coverPath: String
+
+    if (isPreview) {
+        title = "In a Grove"
+        author = "Ryunosuke Akutagawa"
+        timeLeft = "15 min. to read"
+        progress = 0.20f
+        coverPath = ""
+    } else if (useLinked) {
+        title = payload?.title?.takeIf { it.isNotBlank() } ?: cfg.bookTitle
+        author = payload?.author?.takeIf { it.isNotBlank() } ?: cfg.author
+        timeLeft = payload?.timeLeft?.takeIf { it.isNotBlank() } ?: cfg.timeLeftLabel
+        val rawProg = payload?.progress ?: (cfg.progressPercent / 100f)
+        progress = if (rawProg > 1f) (rawProg / 100f).coerceIn(0f, 1f) else rawProg.coerceIn(0f, 1f)
+        coverPath = payload?.coverPath?.takeIf { it.isNotBlank() } ?: cfg.coverImagePath
+    } else {
+        title = cfg.bookTitle.ifBlank { "Untitled Book" }
+        author = cfg.author
+        timeLeft = cfg.timeLeftLabel
+        progress = (cfg.progressPercent / 100f).coerceIn(0f, 1f)
+        coverPath = cfg.coverImagePath
+    }
+
+    val pct = (progress * 100f).roundToInt().coerceIn(0, 100)
+    val coverBitmap = remember(coverPath) {
+        BitmapHelper.decodeSampledBitmap(coverPath, maxWidthPx = 420, maxHeightPx = 620)
+    }
+    val grayscaleFilter = remember(cfg.grayscaleCover) {
+        if (cfg.grayscaleCover) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
+    }
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(10.dp)
+    ) {
+        val compact = maxHeight < 105.dp
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(0.68f)
+                    .clip(smallShape)
+                    .background(EInkColors.LightGray)
+                    .border(1.dp, EInkColors.Black, smallShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (coverBitmap != null) {
+                    Image(
+                        bitmap = coverBitmap,
+                        contentDescription = title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        colorFilter = grayscaleFilter
+                    )
+                } else {
+                    Canvas(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        drawLine(
+                            color = EInkColors.Black,
+                            start = Offset(w * 0.16f, h * 0.10f),
+                            end = Offset(w * 0.16f, h * 0.90f),
+                            strokeWidth = 1.4.dp.toPx()
+                        )
+                        drawLine(
+                            color = EInkColors.Black,
+                            start = Offset(w * 0.28f, h * 0.34f),
+                            end = Offset(w * 0.84f, h * 0.34f),
+                            strokeWidth = 1.6.dp.toPx()
+                        )
+                        drawLine(
+                            color = EInkColors.Black,
+                            start = Offset(w * 0.28f, h * 0.46f),
+                            end = Offset(w * 0.72f, h * 0.46f),
+                            strokeWidth = 1.2.dp.toPx()
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.Bottom
+            ) {
+                EInkText(
+                    text = if (hasExternalSource && dataState.error != null) "Data error: ${dataState.error}" else title,
+                    style = EInkTypography.CardTitle.copy(
+                        fontSize = if (compact) 14.sp else 16.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 2
+                )
+                if (author.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    EInkText(
+                        text = author,
+                        style = EInkTypography.Caption.copy(
+                            fontSize = if (compact) 11.sp else 12.sp,
+                            color = EInkColors.MidGray
+                        ),
+                        maxLines = 1
+                    )
+                }
+                if (timeLeft.isNotBlank()) {
+                    Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+                    EInkText(
+                        text = timeLeft,
+                        style = EInkTypography.Caption.copy(
+                            fontSize = 11.sp,
+                            color = EInkColors.MidGray
+                        ),
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    EInkProgressBar(
+                        progress = progress,
+                        modifier = Modifier.weight(1f)
+                    )
+                    EInkText(
+                        text = "$pct %",
+                        style = EInkTypography.Caption.copy(
+                            fontSize = 12.sp,
+                            color = EInkColors.MidGray,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        maxLines = 1
+                    )
                 }
             }
         }

@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -68,6 +69,7 @@ import com.eink.launcher.ui.widgets.AndroidWidgetContainer
 import com.eink.launcher.ui.widgets.AppShortcutWidget
 import com.eink.launcher.ui.widgets.CalendarWidget
 import com.eink.launcher.ui.widgets.ClockWidget
+import com.eink.launcher.ui.widgets.CurrentlyReadingWidget
 import com.eink.launcher.ui.widgets.HabitTrackerWidget
 import com.eink.launcher.ui.widgets.JsonSduiWidget
 import com.eink.launcher.ui.widgets.MonthProgressWidget
@@ -75,6 +77,7 @@ import com.eink.launcher.ui.widgets.MoonPhaseWidget
 import com.eink.launcher.ui.widgets.PhotoWidget
 import com.eink.launcher.ui.widgets.QuickTileWidget
 import com.eink.launcher.ui.widgets.ReadingStreakWidget
+import com.eink.launcher.ui.widgets.StreakWidget
 import com.eink.launcher.ui.widgets.WeatherWidget
 import java.time.LocalDate
 import kotlin.math.abs
@@ -104,7 +107,7 @@ fun DesktopScreen(
     transparentWidgets: Boolean = false,
     appIconLoader: ((String) -> ImageBitmap?)? = null,
     onOpenEsterMenu: () -> Unit = {},
-    onSwipeDown: () -> Unit = {},
+    onSwipeDown: (Boolean) -> Unit = {},
     onHabitStatusChange: (WidgetItem, HabitStatus) -> Unit = { _, _ -> }
 ) {
     val safePage = currentPage.coerceIn(0, (grid.pageCount - 1).coerceAtLeast(0))
@@ -120,7 +123,7 @@ fun DesktopScreen(
     val grayscaleFilter = remember(wallpaper.grayscale) {
         if (wallpaper.grayscale) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
     }
-    val swipeThresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
+    val swipeThresholdPx = with(LocalDensity.current) { 32.dp.toPx() }
     val cardShape = LocalEInkShapes.current.cardCorner
     val currentPageState by rememberUpdatedState(safePage)
     val onPageChangeState by rememberUpdatedState(onPageChange)
@@ -132,12 +135,12 @@ fun DesktopScreen(
             .background(EInkColors.White)
             .pointerInput(grid.pageCount, swipeThresholdPx) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     var totalDx = 0f
                     var totalDy = 0f
                     var triggered = false
                     while (true) {
-                        val event = awaitPointerEvent()
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
                             if (triggered) change.consume()
@@ -147,11 +150,10 @@ fun DesktopScreen(
                             change.consume()
                             continue
                         }
-                        if (change.isConsumed) continue
                         val delta = change.position - change.previousPosition
                         totalDx += delta.x
                         totalDy += delta.y
-                        if (grid.pageCount > 1 && abs(totalDx) > swipeThresholdPx && abs(totalDx) > abs(totalDy) * 1.35f) {
+                        if (grid.pageCount > 1 && abs(totalDx) > swipeThresholdPx && abs(totalDx) > abs(totalDy) * 1.25f) {
                             change.consume()
                             triggered = true
                             val pageNow = currentPageState
@@ -160,10 +162,11 @@ fun DesktopScreen(
                             } else if (totalDx > 0 && pageNow > 0) {
                                 onPageChangeState(pageNow - 1)
                             }
-                        } else if (totalDy > swipeThresholdPx && totalDy > abs(totalDx) * 1.35f) {
+                        } else if (totalDy > swipeThresholdPx && totalDy > abs(totalDx) * 1.15f) {
                             change.consume()
                             triggered = true
-                            onSwipeDownState()
+                            val preferControlPanel = down.position.x >= this.size.width * 0.5f
+                            onSwipeDownState(preferControlPanel)
                         }
                     }
                 }
@@ -331,6 +334,14 @@ fun DesktopScreen(
                                         widget = widget,
                                         dataState = dataState,
                                         today = today
+                                    )
+                                    WidgetType.STREAK -> StreakWidget(
+                                        widget = widget,
+                                        dataState = dataState
+                                    )
+                                    WidgetType.CURRENTLY_READING -> CurrentlyReadingWidget(
+                                        widget = widget,
+                                        dataState = dataState
                                     )
                                     WidgetType.MONTH_PROGRESS -> MonthProgressWidget(dataState = dataState, today = today)
                                     WidgetType.MOON_PHASE -> MoonPhaseWidget(dataState = dataState, today = today)

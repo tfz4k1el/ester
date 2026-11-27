@@ -44,6 +44,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
 import com.eink.launcher.ui.components.EInkText
+import com.eink.launcher.ui.dialogs.CurrentlyReadingSettingsDialog
 import com.eink.launcher.ui.dialogs.DataFileLinkDialog
 import com.eink.launcher.ui.dialogs.EsterMenuDialog
 import com.eink.launcher.ui.dialogs.GridSettingsDialog
@@ -55,6 +56,8 @@ import com.eink.launcher.ui.dialogs.PhotoSettingsDialog
 import com.eink.launcher.ui.dialogs.QuickTileSettingsDialog
 import com.eink.launcher.ui.dialogs.ReadingStreakActionDialog
 import com.eink.launcher.ui.dialogs.ReadingStreakSettingsDialog
+import com.eink.launcher.ui.dialogs.StreakActionDialog
+import com.eink.launcher.ui.dialogs.StreakSettingsDialog
 import com.eink.launcher.ui.dialogs.WeatherSettingsDialog
 import com.eink.launcher.ui.dialogs.WidgetSpanDialog
 import com.eink.launcher.ui.screens.AddWidgetScreen
@@ -185,6 +188,7 @@ class MainActivity : ComponentActivity() {
                 var widgetToLinkFile by remember { mutableStateOf<WidgetItem?>(null) }
                 var habitCheckInWidgetId by remember { mutableStateOf<String?>(null) }
                 var streakActionWidgetId by remember { mutableStateOf<String?>(null) }
+                var customStreakActionWidgetId by remember { mutableStateOf<String?>(null) }
 
                 val widgetToConfigure = configuringWidgetId?.let { viewModel.findWidgetOrDraftById(it) }
 
@@ -199,7 +203,8 @@ class MainActivity : ComponentActivity() {
                     widgetToConfigure != null ||
                     widgetToLinkFile != null ||
                     habitCheckInWidgetId != null ||
-                    streakActionWidgetId != null
+                    streakActionWidgetId != null ||
+                    customStreakActionWidgetId != null
 
                 LaunchedEffect(state.flashOverlay) {
                     window.decorView.postInvalidate()
@@ -266,7 +271,7 @@ class MainActivity : ComponentActivity() {
                             viewModel.refreshStatus()
                             showEsterMenu = true
                         },
-                        onSwipeDown = { viewModel.appRepo.expandNotificationsPanel() },
+                        onSwipeDown = { preferControlPanel -> viewModel.handleDesktopSwipeDown(preferControlPanel) },
                         onOpenMenu = {
                             viewModel.reloadAppsAndProviders()
                             showAllApps = true
@@ -284,6 +289,8 @@ class MainActivity : ComponentActivity() {
                                 }
                                 WidgetType.HABIT_TRACKER -> habitCheckInWidgetId = widget.id
                                 WidgetType.READING_STREAK -> streakActionWidgetId = widget.id
+                                WidgetType.STREAK -> customStreakActionWidgetId = widget.id
+                                WidgetType.CURRENTLY_READING -> viewModel.setConfiguringWidgetId(widget.id)
                                 else -> viewModel.handleStandardWidgetTap(widget, dataState)
                             }
                         },
@@ -337,7 +344,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onOpenWallpaperAndGrid = { viewModel.setShowWallpaperAndGrid(true) },
                         onOpenDefaultHomeApp = {
-                            runCatching { startActivity(viewModel.appRepo.buildDefaultLauncherIntent()) }
+                            viewModel.appRepo.openDefaultAppsSettings()
                         }
                     )
                 }
@@ -539,6 +546,30 @@ class MainActivity : ComponentActivity() {
                             onDismiss = { viewModel.setConfiguringWidgetId(null) },
                             onSave = saveConfig
                         )
+                        WidgetType.STREAK -> StreakSettingsDialog(
+                            widget = cfgTarget,
+                            onLinkDataFile = {
+                                viewModel.setConfiguringWidgetId(null)
+                                widgetToLinkFile = cfgTarget
+                            },
+                            onDismiss = { viewModel.setConfiguringWidgetId(null) },
+                            onSave = saveConfig
+                        )
+                        WidgetType.CURRENTLY_READING -> CurrentlyReadingSettingsDialog(
+                            widget = cfgTarget,
+                            pickedCoverPath = pickedPhotoEvent?.takeIf { it.widgetId == cfgTarget.id }?.filePath,
+                            onConsumePickedCover = { viewModel.consumePickedPhotoEvent() },
+                            onPickCoverFromGallery = {
+                                beginImagePick(ImagePickerTarget.BookCover(cfgTarget.id))
+                            },
+                            onCleanupRemovedCovers = { removed -> viewModel.deleteTempFiles(removed) },
+                            onLinkDataFile = {
+                                viewModel.setConfiguringWidgetId(null)
+                                widgetToLinkFile = cfgTarget
+                            },
+                            onDismiss = { viewModel.setConfiguringWidgetId(null) },
+                            onSave = saveConfig
+                        )
                         else -> DataFileLinkDialog(
                             widget = cfgTarget,
                             availableStorageFiles = viewModel.jsonEngine.listAvailableStorageFiles(),
@@ -604,6 +635,20 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                val customStreakWidget = customStreakActionWidgetId?.let { id ->
+                    state.layout.widgets.find { it.id == id }
+                }
+                if (customStreakWidget != null) {
+                    StreakActionDialog(
+                        widget = customStreakWidget,
+                        onDismiss = { customStreakActionWidgetId = null },
+                        onAdjustDays = { entryId, delta ->
+                            viewModel.adjustStreakDays(customStreakWidget, entryId, delta)
+                        },
+                        onOpenSettings = { viewModel.setConfiguringWidgetId(customStreakWidget.id) }
+                    )
+                }
+
                 if (showGalleryPicker) {
                     ImageGalleryPickerDialog(
                         images = deviceImages,
@@ -629,11 +674,17 @@ class MainActivity : ComponentActivity() {
                             .clickable(
                                 interactionSource = dismissInteraction,
                                 indication = null
-                            ) { viewModel.clearStatusMessage() }
+                            ) {
+                                val openAcc = state.statusActionAccessibility
+                                viewModel.clearStatusMessage()
+                                if (openAcc) {
+                                    viewModel.appRepo.openAccessibilitySettings()
+                                }
+                            }
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
                         EInkText(
-                            text = "$msg  (tap to dismiss)",
+                            text = if (state.statusActionAccessibility) "$msg  (tap to open)" else "$msg  (tap to dismiss)",
                             style = EInkTypography.Body.copy(color = EInkColors.White)
                         )
                     }

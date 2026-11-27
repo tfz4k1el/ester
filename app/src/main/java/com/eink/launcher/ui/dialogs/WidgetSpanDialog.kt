@@ -78,6 +78,8 @@ fun WidgetSpanDialog(
         WidgetType.HABIT_TRACKER,
         WidgetType.QUICK_TILE,
         WidgetType.READING_STREAK,
+        WidgetType.STREAK,
+        WidgetType.CURRENTLY_READING,
         WidgetType.JSON_CARD,
         WidgetType.MONTH_PROGRESS,
         WidgetType.MOON_PHASE

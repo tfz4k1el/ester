@@ -55,7 +55,6 @@ fun GridSettingsDialog(
     var cols by remember { mutableIntStateOf(grid.columns) }
     var rows by remember { mutableIntStateOf(grid.rows) }
     var pages by remember { mutableIntStateOf(grid.pageCount) }
-    var showStatusBar by remember { mutableStateOf(grid.showCustomStatusBar) }
     var refreshFlash by remember { mutableStateOf(grid.fullRefreshFlash) }
 
     var scaleMode by remember { mutableStateOf(wallpaper.scaleMode) }
@@ -153,11 +152,6 @@ fun GridSettingsDialog(
             EInkStepper("Desktop Pages", pages, 1, 6, { pages = it })
 
             ToggleRow(
-                label = "Custom E-Ink Status Bar (Time & Battery)",
-                checked = showStatusBar,
-                onToggle = { showStatusBar = !showStatusBar }
-            )
-            ToggleRow(
                 label = "Full Black/White E-Ink Flash on Refresh (↻)",
                 checked = refreshFlash,
                 onToggle = { refreshFlash = !refreshFlash }
@@ -184,7 +178,6 @@ fun GridSettingsDialog(
                                 columns = cols,
                                 rows = rows,
                                 pageCount = pages,
-                                showCustomStatusBar = showStatusBar,
                                 fullRefreshFlash = refreshFlash
                             ),
                             wallpaper.copy(
