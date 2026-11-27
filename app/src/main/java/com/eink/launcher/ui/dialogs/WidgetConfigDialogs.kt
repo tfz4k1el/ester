@@ -318,9 +318,7 @@ fun PhotoSettingsDialog(
                     style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold)
                 )
                 paths.forEachIndexed { idx, p ->
-                    val thumb = remember(p) {
-                        BitmapHelper.decodeSampledBitmap(p, maxWidthPx = 120, maxHeightPx = 120)
-                    }
+                    val thumb = BitmapHelper.rememberSampledBitmap(p, maxWidthPx = 120, maxHeightPx = 120)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -424,7 +422,10 @@ fun HabitSettingsDialog(
         onDismiss = onDismiss
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -497,7 +498,10 @@ fun HabitCheckInDialog(
         onDismiss = onDismiss
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 540.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             EInkText(
@@ -750,14 +754,15 @@ fun ReadingStreakSettingsDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (showReaderPicker) {
-                    Column(
+                    LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 180.dp)
-                            .verticalScroll(rememberScrollState()),
+                            .height(180.dp)
+                            .border(1.dp, EInkColors.Black, LocalEInkShapes.current.smallBoxCorner),
+                        contentPadding = PaddingValues(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        installedApps.forEach { app ->
+                        items(installedApps, key = { "${it.packageName}/${it.activityName}" }) { app ->
                             ChoiceChip(
                                 label = app.label,
                                 selected = readerPkg == app.packageName,
@@ -876,7 +881,10 @@ fun ReadingStreakActionDialog(
         onDismiss = onDismiss
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 540.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             EInkText(
@@ -1165,8 +1173,30 @@ fun StreakSettingsDialog(
     onDismiss: () -> Unit,
     onSave: (WidgetItem) -> Unit
 ) {
+    data class StreakDraftRow(
+        val id: String,
+        val title: String,
+        val currentDaysText: String,
+        val targetDaysText: String,
+        val startDate: String,
+        val endDate: String
+    )
+
     val initial = widget.streakConfig ?: StreakConfig()
-    var items by remember(widget.id) { mutableStateOf(initial.items) }
+    var rows by remember(widget.id) {
+        mutableStateOf(
+            initial.items.map {
+                StreakDraftRow(
+                    id = it.id,
+                    title = it.title,
+                    currentDaysText = it.currentDays.toString(),
+                    targetDaysText = it.targetDays.toString(),
+                    startDate = it.startDate,
+                    endDate = it.endDate
+                )
+            }
+        )
+    }
     val smallShape = LocalEInkShapes.current.smallBoxCorner
 
     EInkDialogFrame(
@@ -1180,7 +1210,7 @@ fun StreakSettingsDialog(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items.forEachIndexed { index, entry ->
+            rows.forEachIndexed { index, entry ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1200,14 +1230,14 @@ fun StreakSettingsDialog(
                         EInkButton(
                             label = "Remove",
                             onClick = {
-                                items = items.filterIndexed { i, _ -> i != index }
+                                rows = rows.filterIndexed { i, _ -> i != index }
                             }
                         )
                     }
                     EInkTextInput(
                         value = entry.title,
                         onValueChange = { txt ->
-                            items = items.mapIndexed { i, cur -> if (i == index) cur.copy(title = txt) else cur }
+                            rows = rows.mapIndexed { i, cur -> if (i == index) cur.copy(title = txt) else cur }
                         },
                         placeholder = "Streak title (e.g. Workout)",
                         singleLine = true
@@ -1219,12 +1249,11 @@ fun StreakSettingsDialog(
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             EInkText("Current Days", style = EInkTypography.Caption)
                             EInkTextInput(
-                                value = entry.currentDays.toString(),
+                                value = entry.currentDaysText,
                                 onValueChange = { txt ->
-                                    val digits = txt.filter { it.isDigit() }
-                                    val n = digits.toIntOrNull() ?: 0
-                                    items = items.mapIndexed { i, cur ->
-                                        if (i == index) cur.copy(currentDays = n.coerceAtLeast(0)) else cur
+                                    val digits = txt.filter { it.isDigit() }.take(4)
+                                    rows = rows.mapIndexed { i, cur ->
+                                        if (i == index) cur.copy(currentDaysText = digits) else cur
                                     }
                                 },
                                 placeholder = "0",
@@ -1234,12 +1263,11 @@ fun StreakSettingsDialog(
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             EInkText("Goal Days", style = EInkTypography.Caption)
                             EInkTextInput(
-                                value = entry.targetDays.toString(),
+                                value = entry.targetDaysText,
                                 onValueChange = { txt ->
-                                    val digits = txt.filter { it.isDigit() }
-                                    val n = digits.toIntOrNull() ?: 1
-                                    items = items.mapIndexed { i, cur ->
-                                        if (i == index) cur.copy(targetDays = n.coerceAtLeast(1)) else cur
+                                    val digits = txt.filter { it.isDigit() }.take(4)
+                                    rows = rows.mapIndexed { i, cur ->
+                                        if (i == index) cur.copy(targetDaysText = digits) else cur
                                     }
                                 },
                                 placeholder = "30",
@@ -1256,7 +1284,7 @@ fun StreakSettingsDialog(
                             EInkTextInput(
                                 value = entry.startDate,
                                 onValueChange = { txt ->
-                                    items = items.mapIndexed { i, cur -> if (i == index) cur.copy(startDate = txt) else cur }
+                                    rows = rows.mapIndexed { i, cur -> if (i == index) cur.copy(startDate = txt) else cur }
                                 },
                                 placeholder = "Jan 1, 2026",
                                 singleLine = true
@@ -1267,7 +1295,7 @@ fun StreakSettingsDialog(
                             EInkTextInput(
                                 value = entry.endDate,
                                 onValueChange = { txt ->
-                                    items = items.mapIndexed { i, cur -> if (i == index) cur.copy(endDate = txt) else cur }
+                                    rows = rows.mapIndexed { i, cur -> if (i == index) cur.copy(endDate = txt) else cur }
                                 },
                                 placeholder = "May 1, 2026",
                                 singleLine = true
@@ -1277,16 +1305,16 @@ fun StreakSettingsDialog(
                 }
             }
 
-            if (items.size < 4) {
+            if (rows.size < 4) {
                 EInkButton(
                     label = "+ Add Streak",
                     onClick = {
                         val today = LocalDate.now()
-                        items = items + StreakEntry(
+                        rows = rows + StreakDraftRow(
                             id = "s_${UUID.randomUUID().toString().take(6)}",
                             title = "New Habit",
-                            currentDays = 0,
-                            targetDays = 30,
+                            currentDaysText = "0",
+                            targetDaysText = "30",
                             startDate = today.toString(),
                             endDate = today.plusDays(30).toString()
                         )
@@ -1304,12 +1332,16 @@ fun StreakSettingsDialog(
                     label = "Save",
                     filled = true,
                     onClick = {
-                        val cleaned = items.map {
-                            val target = it.targetDays.coerceAtLeast(1)
-                            it.copy(
-                                title = it.title.trim().ifBlank { "Streak" },
+                        val cleaned = rows.map { row ->
+                            val target = (row.targetDaysText.toIntOrNull() ?: 30).coerceAtLeast(1)
+                            val cur = (row.currentDaysText.toIntOrNull() ?: 0).coerceIn(0, target)
+                            StreakEntry(
+                                id = row.id,
+                                title = row.title.trim().ifBlank { "Streak" },
+                                currentDays = cur,
                                 targetDays = target,
-                                currentDays = it.currentDays.coerceIn(0, target)
+                                startDate = row.startDate,
+                                endDate = row.endDate
                             )
                         }
                         onSave(widget.copy(streakConfig = StreakConfig(items = cleaned)))
@@ -1527,7 +1559,10 @@ fun NewHabitOrStreakPromptDialog(
         onDismiss = onDismiss
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

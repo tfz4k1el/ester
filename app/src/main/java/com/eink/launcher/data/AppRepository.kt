@@ -43,7 +43,9 @@ class AppRepository(private val context: Context) {
     fun loadLaunchableApps(): List<AppEntry> {
         val myPkg = context.packageName
         val apps = mutableListOf<AppEntry>()
-        val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        val launcherApps = runCatching {
+            context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        }.getOrNull()
         if (launcherApps != null) {
             runCatching {
                 val list = launcherApps.getActivityList(null, Process.myUserHandle())
@@ -61,7 +63,7 @@ class AppRepository(private val context: Context) {
         if (apps.isEmpty()) {
             val pm = context.packageManager
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val resolved = pm.queryIntentActivities(intent, 0)
+            val resolved = runCatching { pm.queryIntentActivities(intent, 0) }.getOrElse { emptyList() }
             for (ri in resolved) {
                 val pkg = ri.activityInfo.packageName
                 if (pkg == myPkg) continue
@@ -78,7 +80,7 @@ class AppRepository(private val context: Context) {
     }
 
     fun launchApp(packageName: String, activityName: String = ""): Boolean {
-        val intent = context.packageManager.getLaunchIntentForPackage(packageName)
+        val intent = runCatching { context.packageManager.getLaunchIntentForPackage(packageName) }.getOrNull()
         if (intent != null) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             val launched = runCatching {
@@ -87,7 +89,9 @@ class AppRepository(private val context: Context) {
             }.getOrDefault(false)
             if (launched) return true
         }
-        val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        val launcherApps = runCatching {
+            context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        }.getOrNull()
         if (launcherApps != null) {
             val targetActivity = activityName.ifBlank {
                 runCatching {
@@ -139,15 +143,17 @@ class AppRepository(private val context: Context) {
     }
 
     fun isDefaultLauncher(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val rm = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
-            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME)) {
-                return rm.isRoleHeld(RoleManager.ROLE_HOME)
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val rm = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
+                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                    return@runCatching rm.isRoleHeld(RoleManager.ROLE_HOME)
+                }
             }
-        }
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val res = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
-        return res?.activityInfo?.packageName == context.packageName
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            val res = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            res?.activityInfo?.packageName == context.packageName
+        }.getOrDefault(false)
     }
 
     fun buildDefaultLauncherIntent(): Intent {
@@ -177,7 +183,7 @@ class AppRepository(private val context: Context) {
 
     fun hasAllFilesAccess(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
+            runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
         } else {
             ContextCompat.checkSelfPermission(
                 context,
@@ -299,10 +305,26 @@ class AppRepository(private val context: Context) {
     }
 
     fun openCalendarApp(): Boolean {
-        val intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR).apply {
+        val selector = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
-        return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+        if (runCatching { context.startActivity(selector); true }.getOrDefault(false)) {
+            return true
+        }
+        val viewCal = Intent(Intent.ACTION_VIEW, Uri.parse("content://com.android.calendar/time/${System.currentTimeMillis()}")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        }
+        if (runCatching { context.startActivity(viewCal); true }.getOrDefault(false)) {
+            return true
+        }
+        val knownPackages = listOf(
+            "com.onyx.android.calendar",
+            "com.google.android.calendar",
+            "com.android.calendar",
+            "org.fossify.calendar",
+            "com.simplemobiletools.calendar.pro"
+        )
+        return knownPackages.any { isPackageInstalled(it) && launchApp(it) }
     }
 
     fun openClockApp(): Boolean {
@@ -314,7 +336,12 @@ class AppRepository(private val context: Context) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) return true
         }
-        return false
+        val knownPackages = listOf(
+            "com.google.android.deskclock",
+            "com.android.deskclock",
+            "com.onyx.clock"
+        )
+        return knownPackages.any { isPackageInstalled(it) && launchApp(it) }
     }
 
     companion object {
@@ -351,23 +378,38 @@ class AppRepository(private val context: Context) {
     }
 
     fun copyUriToInternalDir(uri: Uri, subDir: String, desiredName: String? = null): File? {
+        var target: File? = null
         return runCatching {
             val dir = File(context.filesDir, subDir).apply { if (!exists()) mkdirs() }
-            val rawName = (desiredName ?: queryDisplayName(uri))
+            val sanitized = (desiredName ?: queryDisplayName(uri))
                 .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .trim('.')
                 .ifBlank { "file_${System.currentTimeMillis()}" }
-            val target = File(dir, "${System.currentTimeMillis()}_$rawName")
+            val boundedName = if (sanitized.length > 100) {
+                val dot = sanitized.lastIndexOf('.')
+                val ext = if (dot in 1 until sanitized.length - 1) sanitized.substring(dot).take(12) else ""
+                sanitized.take(100 - ext.length) + ext
+            } else {
+                sanitized
+            }
+            val dest = File(dir, "${System.currentTimeMillis()}_$boundedName")
+            target = dest
             context.contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { output ->
+                dest.outputStream().use { output ->
                     input.copyTo(output)
                 }
-            } ?: return null
-            if (target.length() <= 0L) {
-                target.delete()
+            } ?: run {
+                dest.delete()
+                return null
+            }
+            if (dest.length() <= 0L) {
+                dest.delete()
                 null
             } else {
-                target
+                dest
             }
+        }.onFailure {
+            runCatching { target?.delete() }
         }.getOrNull()
     }
 

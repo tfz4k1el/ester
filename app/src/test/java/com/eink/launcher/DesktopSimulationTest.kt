@@ -9,6 +9,7 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,17 +22,25 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import android.provider.Settings
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ApplicationProvider
 import com.eink.launcher.data.AppIconManager
 import com.eink.launcher.data.AppRepository
 import com.eink.launcher.data.DeviceImageEntry
 import com.eink.launcher.data.EsterDatabase
 import com.eink.launcher.data.LayoutRepository
+import com.eink.launcher.ui.components.EInkDialogFrame
+import com.eink.launcher.ui.components.LocalStatusBanner
+import com.eink.launcher.ui.components.StatusBannerState
 import com.eink.launcher.model.AppDrawerViewMode
 import com.eink.launcher.model.AppEntry
 import com.eink.launcher.model.CustomFontEntry
@@ -57,6 +66,7 @@ import com.eink.launcher.ui.dialogs.ImageGalleryPickerDialog
 import com.eink.launcher.ui.dialogs.LauncherSettingsDialog
 import com.eink.launcher.ui.dialogs.NewHabitOrStreakPromptDialog
 import com.eink.launcher.ui.dialogs.PhotoSettingsDialog
+import com.eink.launcher.ui.dialogs.StreakSettingsDialog
 import com.eink.launcher.ui.dialogs.WidgetSpanDialog
 import com.eink.launcher.ui.screens.AddWidgetScreen
 import com.eink.launcher.ui.screens.AppDrawerDialog
@@ -834,5 +844,77 @@ class DesktopSimulationTest {
         composeRule.waitForIdle()
         assertEquals("Morning Walk", submittedName)
         assertEquals(21, submittedGoal)
+    }
+
+    @Test
+    fun `dialog frame displays status banner feedback inside modal window`() {
+        composeRule.setContent {
+            EInkTheme {
+                CompositionLocalProvider(
+                    LocalStatusBanner provides StatusBannerState(message = "Synced KOReader: Dune")
+                ) {
+                    EInkDialogFrame(title = "Reader Sync", onDismiss = {}) {}
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Synced KOReader: Dune  (tap to dismiss)").assertIsDisplayed()
+    }
+
+    @Test
+    fun `streak settings dialog allows clearing and re-typing goal days cleanly`() {
+        var saved: WidgetItem? = null
+        val widget = WidgetItem(
+            id = "s_edit",
+            type = WidgetType.STREAK,
+            streakConfig = StreakConfig(
+                items = listOf(StreakEntry(id = "e1", title = "Walk", currentDays = 5, targetDays = 30))
+            )
+        )
+        composeRule.setContent {
+            EInkTheme {
+                StreakSettingsDialog(
+                    widget = widget,
+                    onDismiss = {},
+                    onSave = { saved = it }
+                )
+            }
+        }
+        composeRule.onNodeWithText("30").performTextClearance()
+        composeRule.waitForIdle()
+        // Clearing "30" should keep the field empty instead of snapping immediately to "1"
+        assertEquals(0, composeRule.onAllNodesWithText("1").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Save").performClick()
+        composeRule.waitForIdle()
+        assertEquals(30, saved?.streakConfig?.items?.firstOrNull()?.targetDays)
+    }
+
+    @Test
+    fun `viewModel refreshAllWidgetData respects fullRefreshFlash disabled setting`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val store = ViewModelStore()
+        val vm = ViewModelProvider(
+            store,
+            ViewModelProvider.AndroidViewModelFactory.getInstance(app)
+        )[MainViewModel::class.java]
+        try {
+            val current = vm.uiState.value.layout
+            vm.updateGridAndWallpaper(
+                current.grid.copy(fullRefreshFlash = false),
+                current.wallpaper
+            )
+            vm.refreshAllWidgetData(triggerFlash = true)
+            assertFalse(vm.uiState.value.flashOverlay)
+
+            val draft = vm.prepareDraftBuiltInWidget(WidgetType.PHOTO)
+            assertNotNull(draft)
+            val resized = draft!!.copy(colSpan = 4)
+            vm.updatePendingDraftPlacement(resized)
+            assertEquals(4, vm.pendingNewPlacement.value?.colSpan)
+            vm.cancelDraftWidget()
+            assertNull(vm.pendingNewPlacement.value)
+        } finally {
+            store.clear()
+        }
     }
 }

@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import com.eink.launcher.data.BitmapHelper
 import com.eink.launcher.data.BookCoverExtractor
 import com.eink.launcher.data.EsterDatabase
 import com.eink.launcher.data.KoreaderReader
@@ -449,8 +450,151 @@ class KoreaderAndReaderSyncTest {
             }
             composeRule.waitForIdle()
             assertFalse(File("/nonexistent/missing.png").exists())
+            composeRule.waitUntil(2_000) {
+                BitmapHelper.decodeSampledBitmap(tempPng.absolutePath, 1024, 1024) != null
+            }
         } finally {
             tempPng.delete()
+        }
+    }
+
+    @Test
+    fun `koreader reader parses nested history tables unsorted timestamps and metadata edge cases`() {
+        val root = File(composeRule.activity.cacheDir, "ko_edge_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val koDir = File(root, "koreader").apply { mkdirs() }
+            File(koDir, "history.lua").writeText(
+                """
+                return {
+                    [1] = {
+                        ["file"] = "/sdcard/Books/Older.epub",
+                        ["time"] = 1764000000,
+                        ["dim_area"] = { ["w"] = 100, ["h"] = 200 },
+                    },
+                    [2] = {
+                        ["file"] = '/sdcard/Books/Newer.epub',
+                        ["time"] = 1764300000,
+                        ["nested"] = { ["label"] = "a{b}c" },
+                    },
+                }
+                """.trimIndent()
+            )
+
+            val history = KoreaderReader.readHistory(koDir)
+            assertEquals(2, history.size)
+            assertEquals("/sdcard/Books/Newer.epub", history[0].filePath)
+            assertEquals("/sdcard/Books/Older.epub", history[1].filePath)
+
+            val meta = KoreaderReader.parseMetadataLua(
+                """
+                return {
+                    ["doc_props"] = {
+                        ["title"] = "",
+                        ["authors"] = 'Jane\
+Doe',
+                    },
+                    ["stats"] = {
+                        ["title"] = "Real Title",
+                        ["pages"] = 0,
+                    },
+                    ["doc_pages"] = 412,
+                    ["percent_finished"] = 0.55,
+                    ["summary"] = { ["status"] = "reading" },
+                }
+                """.trimIndent()
+            )
+            assertEquals("Real Title", meta.title)
+            assertEquals("Jane\nDoe", meta.authors)
+            assertEquals(412, meta.pages)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `book cover extractor handles xml entities in epub title and non-image cover meta fallback`() {
+        val root = File(composeRule.activity.cacheDir, "cover_fallback_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val coverBmp = Bitmap.createBitmap(60, 90, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.DKGRAY) }
+            val pngBytes = ByteArrayOutputStream().also { baos ->
+                coverBmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
+            }.toByteArray()
+            coverBmp.recycle()
+
+            val epubFile = File(root, "entities.epub")
+            ZipOutputStream(FileOutputStream(epubFile)).use { zos ->
+                zos.putNextEntry(ZipEntry("META-INF/container.xml"))
+                zos.write(
+                    """
+                    <?xml version="1.0"?>
+                    <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                      <rootfiles>
+                        <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+                      </rootfiles>
+                    </container>
+                    """.trimIndent().toByteArray()
+                )
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("OEBPS/content.opf"))
+                zos.write(
+                    """
+                    <?xml version="1.0" encoding="utf-8"?>
+                    <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                        <dc:subtitle>Ignored Subtitle</dc:subtitle>
+                        <dc:title>War &amp; Peace</dc:title>
+                        <dc:creator>Leo Tolstoy</dc:creator>
+                        <meta name="cover" content="cover-xhtml"/>
+                      </metadata>
+                      <manifest>
+                        <item id="cover-xhtml" href="cover.xhtml" media-type="application/xhtml+xml"/>
+                        <item id="img-cover" href="cover.png" media-type="image/png" properties="cover-image"/>
+                      </manifest>
+                    </package>
+                    """.trimIndent().toByteArray()
+                )
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("OEBPS/cover.png"))
+                zos.write(pngBytes)
+                zos.closeEntry()
+            }
+
+            val info = BookCoverExtractor.extractToDir(epubFile, File(root, "cache"))
+            assertEquals("War & Peace", info.title)
+            assertEquals("Leo Tolstoy", info.author)
+            assertTrue(info.coverPath.isNotBlank() && File(info.coverPath).exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `ester database restore rolls back and preserves existing data on invalid future backup`() {
+        val dbName = "test_rollback_${System.nanoTime()}.db"
+        val db = EsterDatabase(composeRule.activity, dbName = dbName)
+        val futureBackup = File(composeRule.activity.cacheDir, "future_backup_${System.nanoTime()}.db")
+        try {
+            val today = LocalDate.of(2026, 11, 28)
+            db.saveHabit("h_keep", com.eink.launcher.model.HabitConfig(habitName = "Keep Me", targetDays = 14))
+            db.close()
+
+            val futureDb = SQLiteDatabase.openOrCreateDatabase(futureBackup, null)
+            futureDb.version = EsterDatabase.DB_VERSION + 5
+            futureDb.execSQL("CREATE TABLE habits (widget_id TEXT PRIMARY KEY)")
+            futureDb.execSQL("CREATE TABLE streaks (id TEXT PRIMARY KEY)")
+            futureDb.close()
+
+            val restoreResult = db.restoreBackupFromFile(futureBackup)
+            assertTrue(restoreResult.isFailure)
+            assertEquals("Keep Me", db.loadHabit("h_keep")?.habitName)
+            assertEquals(14, db.loadHabit("h_keep")?.targetDays)
+            assertNotNull(today)
+            db.close()
+        } finally {
+            futureBackup.delete()
+            composeRule.activity.deleteDatabase(dbName)
         }
     }
 }

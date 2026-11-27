@@ -30,6 +30,12 @@ class AppIconManager(private val context: Context) {
     private val previewCache = LruCache<String, ImageBitmap>(60)
     private val appFilterCache = ConcurrentHashMap<String, Map<String, String>>()
 
+    fun clearCaches() {
+        bitmapCache.evictAll()
+        previewCache.evictAll()
+        appFilterCache.clear()
+    }
+
     fun getInstalledIconPacks(): List<IconPackInfo> {
         val result = mutableListOf(
             IconPackInfo(id = "", label = "System Default"),
@@ -154,8 +160,11 @@ class AppIconManager(private val context: Context) {
             val xmlId = packRes.getIdentifier("appfilter", "xml", packPackage)
             if (xmlId != 0) {
                 val parser = packRes.getXml(xmlId)
-                collectAppFilterEntries(parser, map)
-                parser.close()
+                try {
+                    collectAppFilterEntries(parser, map)
+                } finally {
+                    parser.close()
+                }
                 if (map.isNotEmpty()) return map
             }
         }

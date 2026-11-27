@@ -98,15 +98,54 @@ object KoreaderReader {
         val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return emptyList()
 
         val entries = mutableListOf<KoreaderHistoryEntry>()
-        val blockRegex = Regex("""\{([^{}]*)\}""")
-        for (match in blockRegex.findAll(text)) {
-            val block = match.groupValues[1]
+        val blocks = extractHistoryEntryBlocks(text)
+        for (block in blocks) {
             val path = extractLuaStringKey(block, "file") ?: continue
             val timeSec = extractLuaLongKey(block, "time") ?: 0L
             val timeMs = if (timeSec > 0L) timeSec * 1000L else file.lastModified()
             entries += KoreaderHistoryEntry(filePath = path, lastReadMs = timeMs)
         }
-        return entries
+        return entries.sortedByDescending { it.lastReadMs }
+    }
+
+    private fun extractHistoryEntryBlocks(lua: String): List<String> {
+        val blocks = mutableListOf<String>()
+        var depth = 0
+        var blockStart = -1
+        var stringQuote: Char? = null
+        var escaped = false
+        var i = 0
+        while (i < lua.length) {
+            val ch = lua[i]
+            if (stringQuote != null) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == stringQuote) {
+                    stringQuote = null
+                }
+            } else {
+                when (ch) {
+                    '"', '\'' -> stringQuote = ch
+                    '{' -> {
+                        depth++
+                        if (depth == 2) {
+                            blockStart = i + 1
+                        }
+                    }
+                    '}' -> {
+                        if (depth == 2 && blockStart >= 0) {
+                            blocks += lua.substring(blockStart, i)
+                            blockStart = -1
+                        }
+                        if (depth > 0) depth--
+                    }
+                }
+            }
+            i++
+        }
+        return blocks
     }
 
     /**
@@ -217,10 +256,12 @@ object KoreaderReader {
         val pct = extractLuaDoubleKey(lua, "percent_finished")
             ?.toFloat()
             ?.coerceIn(0f, 1f)
-        val status = extractLuaStringKey(lua, "status").orEmpty()
-        val title = extractLuaStringKey(lua, "title").orEmpty()
-        val authors = extractLuaStringKey(lua, "authors").orEmpty()
-        val pages = (extractLuaLongKey(lua, "pages") ?: extractLuaLongKey(lua, "doc_pages") ?: 0L)
+        val status = extractLuaNonBlankStringKey(lua, "status").orEmpty()
+        val title = extractLuaNonBlankStringKey(lua, "title").orEmpty()
+        val authors = extractLuaNonBlankStringKey(lua, "authors").orEmpty()
+        val pages = (extractLuaLongKey(lua, "pages")?.takeIf { it > 0L }
+            ?: extractLuaLongKey(lua, "doc_pages")?.takeIf { it > 0L }
+            ?: 0L)
             .toInt()
             .coerceAtLeast(0)
         val highlights = (extractLuaLongKey(lua, "highlights") ?: 0L).toInt().coerceAtLeast(0)
@@ -237,6 +278,7 @@ object KoreaderReader {
         )
     }
 
+    @Synchronized
     fun readStatisticsDb(
         koreaderDir: File,
         cacheDir: File,
@@ -247,31 +289,36 @@ object KoreaderReader {
             File(koreaderDir, "statistics.sqlite3")
         ).firstOrNull { it.isFile && it.canRead() } ?: return KoreaderStatisticsData()
 
-        val tempDir = File(cacheDir, "koreader_stats_copy").apply { mkdirs() }
+        val tempDir = File(cacheDir, "koreader_stats_copy_${System.nanoTime()}").apply { mkdirs() }
         val tempDb = File(tempDir, "statistics.sqlite3")
         val tempWal = File(tempDir, "statistics.sqlite3-wal")
         val tempShm = File(tempDir, "statistics.sqlite3-shm")
-        runCatching {
-            tempWal.delete()
-            tempShm.delete()
-            srcDb.copyTo(tempDb, overwrite = true)
-            val srcWal = File(srcDb.parentFile, "${srcDb.name}-wal")
-            val srcShm = File(srcDb.parentFile, "${srcDb.name}-shm")
-            if (srcWal.isFile && srcWal.canRead()) srcWal.copyTo(tempWal, overwrite = true)
-            if (srcShm.isFile && srcShm.canRead()) srcShm.copyTo(tempShm, overwrite = true)
-        }.onFailure {
-            return KoreaderStatisticsData()
-        }
-
-        val db = runCatching {
-            SQLiteDatabase.openDatabase(
-                tempDb.absolutePath,
-                null,
-                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
-            )
-        }.getOrNull() ?: return KoreaderStatisticsData()
-
+        var db: SQLiteDatabase? = null
         return try {
+            runCatching {
+                srcDb.copyTo(tempDb, overwrite = true)
+                val srcWal = File(srcDb.parentFile, "${srcDb.name}-wal")
+                val srcShm = File(srcDb.parentFile, "${srcDb.name}-shm")
+                if (srcWal.isFile && srcWal.canRead()) srcWal.copyTo(tempWal, overwrite = true)
+                if (srcShm.isFile && srcShm.canRead()) srcShm.copyTo(tempShm, overwrite = true)
+            }.onFailure {
+                return KoreaderStatisticsData()
+            }
+
+            db = runCatching {
+                SQLiteDatabase.openDatabase(
+                    tempDb.absolutePath,
+                    null,
+                    SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+                )
+            }.getOrNull() ?: runCatching {
+                SQLiteDatabase.openDatabase(
+                    tempDb.absolutePath,
+                    null,
+                    SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+                )
+            }.getOrNull() ?: return KoreaderStatisticsData()
+
             val books = mutableListOf<KoreaderBookStat>()
             runCatching {
                 db.rawQuery(
@@ -338,7 +385,8 @@ object KoreaderReader {
                 dailyPages = pagesMap
             )
         } finally {
-            runCatching { db.close() }
+            runCatching { db?.close() }
+            runCatching { tempDir.deleteRecursively() }
         }
     }
 
@@ -364,11 +412,32 @@ object KoreaderReader {
         }
     }
 
+    internal fun canonicalStoragePath(path: String): String {
+        val normalized = path.replace('\\', '/')
+        return if (normalized.startsWith("/sdcard/")) {
+            "/storage/emulated/0/" + normalized.removePrefix("/sdcard/")
+        } else {
+            normalized
+        }
+    }
+
     internal fun extractLuaStringKey(lua: String, key: String): String? {
+        return luaStringMatches(lua, key).firstOrNull()
+    }
+
+    internal fun extractLuaNonBlankStringKey(lua: String, key: String): String? {
+        return luaStringMatches(lua, key).firstOrNull { it.isNotBlank() }
+    }
+
+    private fun luaStringMatches(lua: String, key: String): Sequence<String> {
         val escaped = Regex.escape(key)
-        val pattern = Regex("""(?:\["$escaped"\]|\['$escaped'\]|\b$escaped)\s*=\s*"((?:[^"\\]|\\.)*)"""")
-        val match = pattern.find(lua) ?: return null
-        return unescapeLuaString(match.groupValues[1])
+        val pattern = Regex(
+            """(?:\["$escaped"\]|\['$escaped'\]|\b$escaped)\s*=\s*(?:"((?:[^"\\]|\\[\s\S])*)"|'((?:[^'\\]|\\[\s\S])*)')"""
+        )
+        return pattern.findAll(lua).map { match ->
+            val raw = match.groupValues[1].ifEmpty { match.groupValues[2] }
+            unescapeLuaString(raw)
+        }
     }
 
     internal fun extractLuaDoubleKey(lua: String, key: String): Double? {
@@ -395,7 +464,7 @@ object KoreaderReader {
                     '"' -> { sb.append('"'); i += 2 }
                     '\'' -> { sb.append('\''); i += 2 }
                     '/' -> { sb.append('/'); i += 2 }
-                    'n' -> { sb.append('\n'); i += 2 }
+                    'n', '\n' -> { sb.append('\n'); i += 2 }
                     'r' -> { sb.append('\r'); i += 2 }
                     't' -> { sb.append('\t'); i += 2 }
                     else -> { sb.append(next); i += 2 }

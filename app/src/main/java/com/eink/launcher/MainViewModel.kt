@@ -12,6 +12,7 @@ import com.eink.launcher.data.DeviceImageEntry
 import com.eink.launcher.data.EsterDatabase
 import com.eink.launcher.data.GeoCityResult
 import com.eink.launcher.data.InstalledWidgetProvider
+import com.eink.launcher.data.KoreaderReader
 import com.eink.launcher.data.LayoutRepository
 import com.eink.launcher.data.QuickTileHelper
 import com.eink.launcher.data.ReaderSyncRepository
@@ -145,6 +146,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var refreshAllJob: Job? = null
     private var reloadAppsJob: Job? = null
     private var readerSyncJob: Job? = null
+    private val persistenceDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     init {
         val rawLayout = layoutRepo.load()
@@ -228,13 +230,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshAfterPackageChange() {
+        iconManager.clearCaches()
+        refreshStatus()
+        reloadAppsAndProviders()
+    }
+
+    fun refreshWeatherOnly() {
+        viewModelScope.launch {
+            val widgets = _uiState.value.layout.widgets
+            val validIds = widgets.map { it.id }.toSet()
+            val weatherResults = coroutineScope {
+                widgets.filter { it.type == WidgetType.WEATHER }
+                    .map { w ->
+                        async(Dispatchers.IO) {
+                            val cfg = w.weatherConfig ?: WeatherConfig()
+                            w.id to weatherRepo.fetchWeather(w.id, cfg)
+                        }
+                    }
+                    .awaitAll()
+            }.toMap()
+            _uiState.update { state ->
+                val filteredWeather = state.weatherDataMap.filterKeys { it in validIds }
+                state.copy(weatherDataMap = filteredWeather + weatherResults)
+            }
+        }
+    }
+
     fun refreshAllWidgetData(triggerFlash: Boolean = false) {
         refreshAllJob?.cancel()
         refreshAllJob = viewModelScope.launch {
-            if (triggerFlash) {
-                _uiState.update { it.copy(flashOverlay = true) }
-                delay(160L)
-                _uiState.update { it.copy(flashOverlay = false) }
+            if (triggerFlash && _uiState.value.layout.grid.fullRefreshFlash) {
+                try {
+                    _uiState.update { it.copy(flashOverlay = true) }
+                    delay(160L)
+                } finally {
+                    _uiState.update { it.copy(flashOverlay = false) }
+                }
             }
             refreshStatus()
             val widgets = _uiState.value.layout.widgets
@@ -304,13 +336,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (updatedWidgets != latestLayout.widgets) {
                 val nextLayout = latestLayout.copy(widgets = updatedWidgets)
-                saveLayout(nextLayout)
-                updatedWidgets.forEachIndexed { idx, w ->
-                    if (w != latestLayout.widgets.getOrNull(idx)) {
-                        db.persistWidget(w)
+                _uiState.update { it.copy(layout = nextLayout) }
+                val summary = withContext(persistenceDispatcher) {
+                    layoutRepo.save(nextLayout)
+                    updatedWidgets.forEachIndexed { idx, w ->
+                        if (w != latestLayout.widgets.getOrNull(idx)) {
+                            db.persistWidget(w)
+                        }
                     }
+                    db.statsSummary()
                 }
-                refreshDbSummary()
+                _uiState.update { it.copy(dbSummary = summary) }
             }
 
             _uiState.update {
@@ -342,7 +378,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cfg = widget.currentlyReadingConfig ?: CurrentlyReadingConfig()
         if (!cfg.autoSyncReader) return widget
         val book = snapshot.currentBook ?: return widget
-        val sameBook = cfg.bookFilePath.isNotBlank() && cfg.bookFilePath == book.bookFilePath
+        val sameBook = cfg.bookFilePath.isNotBlank() &&
+            KoreaderReader.canonicalStoragePath(cfg.bookFilePath) ==
+            KoreaderReader.canonicalStoragePath(book.bookFilePath)
         val hasManualCover = sameBook &&
             cfg.coverImagePath.contains("/widget_photos/") &&
             File(cfg.coverImagePath).exists()
@@ -370,13 +408,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!cfg.autoSyncStats) return widget
 
         val sourceLogs = if (cfg.goalUnit == "pages") snapshot.dailyPages else snapshot.dailyMinutes
-        val mergedSynced = if (cfg.goalUnit == "pages") {
-            sourceLogs.filterValues { it > 0 }
-        } else {
-            cfg.syncedDailyLogs.toMutableMap().apply {
-                for ((day, amt) in sourceLogs) {
-                    if (amt > 0) this[day] = maxOf(this[day] ?: 0, amt)
-                }
+        val mergedSynced = cfg.syncedDailyLogs.toMutableMap().apply {
+            for ((day, amt) in sourceLogs) {
+                if (amt > 0) this[day] = maxOf(this[day] ?: 0, amt)
             }
         }
 
@@ -445,12 +479,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val currentLayout = _uiState.value.layout
-        if (currentLayout.widgets.none { it.id == updated.id }) return
+        val previous = currentLayout.widgets.find { it.id == updated.id } ?: return
         val newWidgets = currentLayout.widgets.map { if (it.id == updated.id) updated else it }
         saveLayout(currentLayout.copy(widgets = newWidgets))
+        if (updated.type == WidgetType.WEATHER) {
+            val prevCfg = previous.weatherConfig
+            val nextCfg = updated.weatherConfig
+            if (prevCfg?.locationName != nextCfg?.locationName ||
+                prevCfg?.latitude != nextCfg?.latitude ||
+                prevCfg?.longitude != nextCfg?.longitude
+            ) {
+                _uiState.update { it.copy(weatherDataMap = it.weatherDataMap - updated.id) }
+            }
+        }
         db.persistWidget(updated)
         refreshDbSummary()
         refreshSingleWidget(updated)
+    }
+
+    fun updatePendingDraftPlacement(updated: WidgetItem) {
+        if (_pendingNewPlacement.value?.id == updated.id) {
+            _pendingNewPlacement.value = updated
+        }
     }
 
     fun removeWidget(widget: WidgetItem) {
@@ -593,6 +643,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (draft != null && draft.type == WidgetType.ANDROID_WIDGET && draft.appWidgetId >= 0) {
             hostManager.deleteId(draft.appWidgetId)
         }
+        cleanupUnusedPhotoFiles(_uiState.value.layout.widgets)
     }
 
     fun startAddAndroidWidget(provider: InstalledWidgetProvider) {
@@ -774,6 +825,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeImageTarget.value = target
     }
 
+    fun clearImagePickerTarget() {
+        _activeImageTarget.value = null
+    }
+
     fun openInAppGalleryPicker() {
         viewModelScope.launch {
             val imgs = withContext(Dispatchers.IO) { appRepo.loadDeviceImages() }
@@ -839,12 +894,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (_configuringWidgetId.value == widgetId) {
                 _pickedPhotoEvent.value = PickedPhotoResult(widgetId, copied.absolutePath)
             } else {
-                val target = findWidgetOrDraftById(widgetId)
-                if (target != null) {
-                    val cfg = target.photoConfig ?: PhotoConfig()
-                    updateWidgetConfig(target.copy(photoConfig = cfg.copy(imagePaths = cfg.imagePaths + copied.absolutePath)))
-                    showMessage("Photo added to widget")
-                }
+                withContext(Dispatchers.IO) { runCatching { copied.delete() } }
             }
         }
     }
@@ -866,12 +916,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun restoreDatabaseBackup(uri: Uri) {
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) { db.restoreBackup(uri) }
-            res.onSuccess {
-                val current = _uiState.value.layout
-                val refreshed = db.hydrateWidgets(current.widgets, preferDatabaseValues = true)
-                saveLayout(current.copy(widgets = refreshed))
-                refreshDbSummary()
+            val res = withContext(persistenceDispatcher) {
+                db.restoreBackup(uri).map {
+                    val current = _uiState.value.layout
+                    val refreshed = db.hydrateWidgets(current.widgets, preferDatabaseValues = true)
+                    val updatedLayout = current.copy(widgets = refreshed)
+                    layoutRepo.save(updatedLayout)
+                    updatedLayout to db.statsSummary()
+                }
+            }
+            res.onSuccess { (updatedLayout, summary) ->
+                _uiState.update { it.copy(layout = updatedLayout, dbSummary = summary) }
                 showMessage("Database backup restored")
             }.onFailure { err ->
                 showMessage("Restore failed: ${err.message ?: "invalid file"}")
@@ -883,13 +938,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(dbSummary = db.statsSummary()) }
     }
 
+    private fun referencedPhotoPaths(widgets: List<WidgetItem>): Set<String> {
+        val all = _pendingNewPlacement.value?.let { widgets + it } ?: widgets
+        return (all.flatMap { it.photoConfig?.imagePaths.orEmpty() } +
+            all.mapNotNull { it.currentlyReadingConfig?.coverImagePath?.takeIf { p -> p.isNotBlank() } })
+            .toSet()
+    }
+
     fun deleteTempFiles(paths: Collection<String>) {
         if (paths.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val widgets = _uiState.value.layout.widgets
-            val referenced = (widgets.flatMap { it.photoConfig?.imagePaths.orEmpty() } +
-                widgets.mapNotNull { it.currentlyReadingConfig?.coverImagePath?.takeIf { p -> p.isNotBlank() } })
-                .toSet()
+            val referenced = referencedPhotoPaths(_uiState.value.layout.widgets)
             for (path in paths) {
                 if (path !in referenced) {
                     runCatching { File(path).delete() }
@@ -902,9 +961,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val dir = File(getApplication<Application>().filesDir, "widget_photos")
             if (!dir.exists() || !dir.isDirectory) return@launch
-            val referenced = (widgets.flatMap { it.photoConfig?.imagePaths.orEmpty() } +
-                widgets.mapNotNull { it.currentlyReadingConfig?.coverImagePath?.takeIf { p -> p.isNotBlank() } })
-                .toSet()
+            val referenced = referencedPhotoPaths(widgets)
             dir.listFiles()?.forEach { file ->
                 if (file.absolutePath !in referenced) {
                     runCatching { file.delete() }
@@ -925,12 +982,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (_configuringWidgetId.value == widgetId) {
                 _pickedPhotoEvent.value = PickedPhotoResult(widgetId, copied.absolutePath)
             } else {
-                val target = findWidgetOrDraftById(widgetId)
-                if (target != null) {
-                    val cfg = target.currentlyReadingConfig ?: CurrentlyReadingConfig()
-                    updateWidgetConfig(target.copy(currentlyReadingConfig = cfg.copy(coverImagePath = copied.absolutePath)))
-                    showMessage("Book cover updated")
-                }
+                withContext(Dispatchers.IO) { runCatching { copied.delete() } }
             }
         }
     }
@@ -1041,8 +1093,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshStatus()
             }
             WidgetType.WEATHER -> refreshSingleWidget(widget)
-            WidgetType.CALENDAR -> appRepo.openCalendarApp()
-            WidgetType.CLOCK -> appRepo.openClockApp()
+            WidgetType.CALENDAR -> {
+                if (!appRepo.openCalendarApp()) {
+                    showMessage("No Calendar app found")
+                }
+            }
+            WidgetType.CLOCK -> {
+                if (!appRepo.openClockApp()) {
+                    showMessage("No Clock app found")
+                }
+            }
             else -> Unit
         }
     }
@@ -1064,12 +1124,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(statusMessage = null, statusActionAccessibility = false) }
     }
 
-    private fun showMessage(msg: String) {
+    fun showMessage(msg: String) {
         _uiState.update { it.copy(statusMessage = msg, statusActionAccessibility = false) }
     }
 
     private fun saveLayout(data: PersistedLauncherData) {
         layoutRepo.save(data)
         _uiState.update { it.copy(layout = data) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        runCatching { db.close() }
     }
 }

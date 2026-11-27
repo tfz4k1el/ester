@@ -1,6 +1,7 @@
 package com.eink.launcher.ui.widgets
 
 import android.appwidget.AppWidgetHostView
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -8,7 +9,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -28,10 +31,11 @@ fun AndroidWidgetContainer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    DisposableEffect(widget.appWidgetId, onLongPress) {
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
+    DisposableEffect(widget.appWidgetId) {
         val id = widget.appWidgetId
         if (id >= 0) {
-            hostManager.registerLongPress(id, onLongPress)
+            hostManager.registerLongPress(id) { currentOnLongPress() }
         }
         onDispose {
             if (id >= 0) {
@@ -69,7 +73,7 @@ fun AndroidWidgetContainer(
                 modifier = Modifier.fillMaxSize(),
                 factory = {
                     FrameLayout(context).apply {
-                        (hostView.parent as? FrameLayout)?.removeView(hostView)
+                        (hostView.parent as? ViewGroup)?.removeView(hostView)
                         addView(
                             hostView,
                             FrameLayout.LayoutParams(

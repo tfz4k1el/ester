@@ -278,9 +278,7 @@ fun PhotoWidget(
         }
     }
 
-    val bitmap = remember(path) {
-        BitmapHelper.decodeSampledBitmap(path, maxWidthPx = 1024, maxHeightPx = 1024)
-    }
+    val bitmap = BitmapHelper.rememberSampledBitmap(path, maxWidthPx = 1024, maxHeightPx = 1024)
     val grayscaleFilter = remember(cfg.grayscale) {
         if (cfg.grayscale) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
     }
@@ -1011,9 +1009,7 @@ fun CurrentlyReadingWidget(
     }
 
     val pct = (progress * 100f).roundToInt().coerceIn(0, 100)
-    val coverBitmap = remember(coverPath) {
-        BitmapHelper.decodeSampledBitmap(coverPath, maxWidthPx = 420, maxHeightPx = 620)
-    }
+    val coverBitmap = BitmapHelper.rememberSampledBitmap(coverPath, maxWidthPx = 420, maxHeightPx = 620)
     val grayscaleFilter = remember(cfg.grayscaleCover) {
         if (cfg.grayscaleCover) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
     }

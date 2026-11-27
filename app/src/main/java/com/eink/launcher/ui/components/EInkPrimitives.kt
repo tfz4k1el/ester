@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -259,6 +261,43 @@ fun EInkDivider(modifier: Modifier = Modifier, thickness: Dp = 1.dp) {
     )
 }
 
+data class StatusBannerState(
+    val message: String,
+    val isAccessibilityPrompt: Boolean = false,
+    val onTap: () -> Unit = {}
+)
+
+val LocalStatusBanner = staticCompositionLocalOf<StatusBannerState?> { null }
+
+@Composable
+fun EInkStatusBanner(
+    state: StatusBannerState,
+    modifier: Modifier = Modifier
+) {
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
+    val dismissInteraction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .background(EInkColors.Black, smallShape)
+            .border(1.5.dp, EInkColors.Black, smallShape)
+            .clickable(
+                interactionSource = dismissInteraction,
+                indication = null,
+                onClick = state.onTap
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        EInkText(
+            text = if (state.isAccessibilityPrompt) {
+                "${state.message}  (tap to open)"
+            } else {
+                "${state.message}  (tap to dismiss)"
+            },
+            style = EInkTypography.Body.copy(color = EInkColors.White)
+        )
+    }
+}
+
 @Composable
 fun EInkDialogFrame(
     title: String,
@@ -268,6 +307,7 @@ fun EInkDialogFrame(
     content: @Composable () -> Unit
 ) {
     val cardShape = LocalEInkShapes.current.cardCorner
+    val statusBanner = LocalStatusBanner.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -303,6 +343,13 @@ fun EInkDialogFrame(
                 }
                 EInkDivider(modifier = Modifier.padding(vertical = 10.dp))
                 content()
+                if (statusBanner != null) {
+                    Spacer(Modifier.height(10.dp))
+                    EInkStatusBanner(
+                        state = statusBanner,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }

@@ -112,11 +112,26 @@ object BookCoverExtractor {
                 scaled.compress(Bitmap.CompressFormat.PNG, 95, fos)
             }
             scaled.recycle()
+            pruneCoverCache(outDir)
             ExtractedBookInfo(title = title, author = author, coverPath = coverPng.absolutePath)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             runCatching { bmp.recycle() }
             runCatching { coverPng.delete() }
             ExtractedBookInfo(title = title, author = author, coverPath = "")
+        }
+    }
+
+    private fun pruneCoverCache(outDir: File, maxKeep: Int = 60) {
+        runCatching {
+            val coverFiles = outDir.listFiles { f -> f.isFile && f.extension == "png" } ?: return
+            if (coverFiles.size <= maxKeep) return
+            coverFiles.sortByDescending { it.lastModified() }
+            for (oldPng in coverFiles.drop(maxKeep)) {
+                val base = oldPng.nameWithoutExtension
+                oldPng.delete()
+                File(outDir, "$base.meta").delete()
+                File(outDir, "$base.none").delete()
+            }
         }
     }
 
@@ -145,16 +160,21 @@ object BookCoverExtractor {
                 }
             }
             if (opfPath.isNullOrBlank()) return EpubExtractionResult()
-            val opfEntry = zip.getEntry(opfPath) ?: return EpubExtractionResult()
-            val baseDir = opfPath.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
+            val normalizedOpf = normalizeZipPath(runCatching { Uri.decode(opfPath) }.getOrDefault(opfPath))
+            val opfEntry = zip.getEntry(opfPath)
+                ?: zip.getEntry(normalizedOpf)
+                ?: return EpubExtractionResult()
+            val actualOpfName = opfEntry.name
+            val baseDir = actualOpfName.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
 
-            val hrefById = mutableMapOf<String, String>()
+            val imageHrefById = mutableMapOf<String, String>()
             var coverId: String? = null
             var coverHref: String? = null
             var firstImageHref: String? = null
             var title = ""
             var author = ""
             var textTarget: String? = null
+            val textBuf = StringBuilder()
 
             zip.getInputStream(opfEntry).use { input ->
                 val parser = Xml.newPullParser()
@@ -166,23 +186,29 @@ object BookCoverExtractor {
                         XmlPullParser.START_TAG -> {
                             val tag = parser.name.lowercase(Locale.ROOT)
                             when {
-                                tag.endsWith("title") && title.isEmpty() -> textTarget = "title"
-                                tag.endsWith("creator") && author.isEmpty() -> textTarget = "author"
-                                tag == "meta" -> {
+                                (tag == "title" || tag.endsWith(":title")) && title.isEmpty() -> {
+                                    textTarget = "title"
+                                    textBuf.setLength(0)
+                                }
+                                (tag == "creator" || tag.endsWith(":creator")) && author.isEmpty() -> {
+                                    textTarget = "author"
+                                    textBuf.setLength(0)
+                                }
+                                tag == "meta" || tag.endsWith(":meta") -> {
                                     if ("cover".equals(parser.getAttributeValue(null, "name"), ignoreCase = true)) {
                                         coverId = parser.getAttributeValue(null, "content")
                                     }
                                 }
-                                tag == "item" -> {
+                                tag == "item" || tag.endsWith(":item") -> {
                                     val id = parser.getAttributeValue(null, "id")
                                     val href = parser.getAttributeValue(null, "href")
                                     val mediaType = parser.getAttributeValue(null, "media-type")
                                     val props = parser.getAttributeValue(null, "properties")
-                                    if (!id.isNullOrBlank() && !href.isNullOrBlank()) {
-                                        hrefById[id] = href
-                                    }
                                     val isImage = mediaType?.startsWith("image/", ignoreCase = true) == true
                                     if (isImage && !href.isNullOrBlank()) {
+                                        if (!id.isNullOrBlank()) {
+                                            imageHrefById[id] = href
+                                        }
                                         if (props?.contains("cover-image", ignoreCase = true) == true) {
                                             coverHref = href
                                         }
@@ -199,28 +225,41 @@ object BookCoverExtractor {
                             }
                         }
                         XmlPullParser.TEXT -> {
-                            val txt = parser.text?.trim().orEmpty()
-                            if (txt.isNotEmpty() && textTarget != null) {
-                                if (textTarget == "title" && title.isEmpty()) title = txt
-                                else if (textTarget == "author" && author.isEmpty()) author = txt
+                            if (textTarget != null) {
+                                parser.text?.let { textBuf.append(it) }
                             }
                         }
-                        XmlPullParser.END_TAG -> textTarget = null
+                        XmlPullParser.END_TAG -> {
+                            if (textTarget != null) {
+                                val collected = textBuf.toString().trim()
+                                if (collected.isNotEmpty()) {
+                                    if (textTarget == "title" && title.isEmpty()) title = collected
+                                    else if (textTarget == "author" && author.isEmpty()) author = collected
+                                }
+                                textBuf.setLength(0)
+                                textTarget = null
+                            }
+                        }
                     }
                     event = parser.next()
                 }
             }
 
-            val rawHref = coverId?.let { hrefById[it] } ?: coverHref ?: firstImageHref
-            val bitmap = if (!rawHref.isNullOrBlank()) {
+            val candidateHrefs = listOfNotNull(
+                coverId?.let { imageHrefById[it] },
+                coverHref,
+                coverId?.takeIf { it.contains('.') },
+                firstImageHref
+            ).distinct()
+            var bitmap: Bitmap? = null
+            for (rawHref in candidateHrefs) {
                 val decodedHref = runCatching { Uri.decode(rawHref) }.getOrDefault(rawHref)
                 val normalized = normalizeZipPath(baseDir + decodedHref)
                 val imgEntry = zip.getEntry(normalized) ?: zip.getEntry(baseDir + rawHref)
-                imgEntry?.let { entry ->
-                    decodeSampledBytes(readBounded(zip.getInputStream(entry)))
+                if (imgEntry != null) {
+                    bitmap = decodeSampledBytes(readBounded(zip.getInputStream(imgEntry)))
+                    if (bitmap != null) break
                 }
-            } else {
-                null
             }
             return EpubExtractionResult(title = title, author = author, bitmap = bitmap)
         }

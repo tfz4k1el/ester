@@ -6,12 +6,53 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.util.LruCache
 import android.util.Size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 object BitmapHelper {
+
+    private val bitmapCache = LruCache<String, ImageBitmap>(24)
+
+    private fun cacheKey(path: String, maxWidthPx: Int, maxHeightPx: Int): String? {
+        if (path.isBlank()) return null
+        val file = File(path)
+        if (!file.exists() || !file.canRead()) return null
+        return "$path|${file.length()}|${file.lastModified()}|$maxWidthPx|$maxHeightPx"
+    }
+
+    /**
+     * Returns a cached bitmap immediately if present, or decodes on [Dispatchers.IO] without
+     * blocking the UI thread.
+     */
+    @Composable
+    fun rememberSampledBitmap(
+        path: String,
+        maxWidthPx: Int = 1200,
+        maxHeightPx: Int = 1200
+    ): ImageBitmap? {
+        val key = cacheKey(path, maxWidthPx, maxHeightPx)
+        val cached = key?.let { bitmapCache.get(it) }
+        val state by produceState(initialValue = cached, path, maxWidthPx, maxHeightPx, key) {
+            if (key == null) {
+                value = null
+            } else if (cached != null) {
+                value = cached
+            } else {
+                value = withContext(Dispatchers.IO) {
+                    decodeSampledBitmap(path, maxWidthPx, maxHeightPx)
+                }
+            }
+        }
+        return state
+    }
 
     /**
      * Decodes a file bitmap downsampled to fit within [maxWidthPx] x [maxHeightPx]
@@ -22,9 +63,8 @@ object BitmapHelper {
         maxWidthPx: Int = 1200,
         maxHeightPx: Int = 1200
     ): ImageBitmap? {
-        if (path.isBlank()) return null
-        val file = File(path)
-        if (!file.exists() || !file.canRead()) return null
+        val key = cacheKey(path, maxWidthPx, maxHeightPx) ?: return null
+        bitmapCache.get(key)?.let { return it }
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(path, bounds)
@@ -36,7 +76,7 @@ object BitmapHelper {
             }
             val decoded = BitmapFactory.decodeFile(path, opts) ?: return null
             val rotated = applyExifOrientation(path, decoded)
-            rotated.asImageBitmap()
+            rotated.asImageBitmap().also { bitmapCache.put(key, it) }
         }.getOrNull()
     }
 
@@ -77,7 +117,11 @@ object BitmapHelper {
         if (height > reqHeight || width > reqWidth) {
             val halfHeight = height / 2
             val halfWidth = width / 2
-            while ((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) {
+            val hardLimit = maxOf(reqWidth, reqHeight) * 2
+            while (((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) ||
+                (height / inSampleSize) > hardLimit ||
+                (width / inSampleSize) > hardLimit
+            ) {
                 inSampleSize *= 2
             }
         }

@@ -141,7 +141,9 @@ fun LauncherSettingsDialog(
         ) {
             EInkText(
                 text = "ester Settings",
-                style = EInkTypography.HeaderTitle.copy(fontSize = 21.sp)
+                style = EInkTypography.HeaderTitle.copy(fontSize = 21.sp),
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 EInkButton(label = "Cancel", onClick = onDismiss)
@@ -442,7 +444,11 @@ fun LauncherSettingsDialog(
                         style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold, color = EInkColors.Black)
                     )
                     EInkText(
-                        text = "v${BuildConfig.VERSION_NAME} — Universal KOReader, Boox NeoReader & UsageStats auto-sync for Currently Reading & Reading Analytics; direct EPUB/PDF/CBZ cover & metadata extraction; 3-way .sdr sidecar & statistics.sqlite3 support; tap-to-open books.",
+                        text = "v${BuildConfig.VERSION_NAME} — Stability & bug fixes: resilient KOReader Lua/SQLite/EPUB sync & UsageStats session tracking, atomic SQLite restore rollback, async image caching, dialog feedback banners, package change refresh, and full-refresh flash toggle fix.",
+                        style = EInkTypography.Caption
+                    )
+                    EInkText(
+                        text = "v1.2.0 — Universal KOReader, Boox NeoReader & UsageStats auto-sync for Currently Reading & Reading Analytics; direct EPUB/PDF/CBZ cover & metadata extraction; 3-way .sdr sidecar & statistics.sqlite3 support; tap-to-open books.",
                         style = EInkTypography.Caption
                     )
                     EInkText(

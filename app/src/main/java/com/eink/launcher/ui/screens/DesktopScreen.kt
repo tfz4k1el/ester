@@ -113,9 +113,11 @@ fun DesktopScreen(
     val today = remember(deviceStatus.todayIso) {
         runCatching { LocalDate.parse(deviceStatus.todayIso) }.getOrElse { LocalDate.now() }
     }
-    val wallpaperBitmap = remember(wallpaper.imagePath) {
-        BitmapHelper.decodeSampledBitmap(wallpaper.imagePath, maxWidthPx = 1600, maxHeightPx = 1600)
-    }
+    val wallpaperBitmap = BitmapHelper.rememberSampledBitmap(
+        path = wallpaper.imagePath,
+        maxWidthPx = 1600,
+        maxHeightPx = 1600
+    )
     val grayscaleFilter = remember(wallpaper.grayscale) {
         if (wallpaper.grayscale) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
     }

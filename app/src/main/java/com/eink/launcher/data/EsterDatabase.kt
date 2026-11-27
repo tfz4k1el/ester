@@ -536,6 +536,14 @@ class EsterDatabase(
 
         val checkDb = SQLiteDatabase.openDatabase(tempFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
         try {
+            require(checkDb.version <= DB_VERSION) {
+                "Backup was created by a newer version of ester"
+            }
+            checkDb.rawQuery("PRAGMA quick_check", null).use { c ->
+                require(c.moveToFirst() && c.getString(0).equals("ok", ignoreCase = true)) {
+                    "Backup database failed integrity check"
+                }
+            }
             val tableNames = mutableSetOf<String>()
             checkDb.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null).use { c ->
                 while (c.moveToNext()) tableNames += c.getString(0)
@@ -550,13 +558,38 @@ class EsterDatabase(
         close()
         val destFile = databaseFile()
         destFile.parentFile?.mkdirs()
-        File(destFile.absolutePath + "-wal").delete()
-        File(destFile.absolutePath + "-shm").delete()
-        FileInputStream(tempFile).use { input ->
-            FileOutputStream(destFile).use { out -> input.copyTo(out) }
+        val rollbackFile = File(context.cacheDir, "ester_restore_rollback_${System.nanoTime()}.db")
+        val hadExisting = destFile.exists() && destFile.length() > 0L
+        if (hadExisting) {
+            FileInputStream(destFile).use { input ->
+                FileOutputStream(rollbackFile).use { out -> input.copyTo(out) }
+            }
         }
-        // Re-open and run onCreate for any missing secondary tables cleanly.
-        writableDatabase
+        try {
+            File(destFile.absolutePath + "-wal").delete()
+            File(destFile.absolutePath + "-shm").delete()
+            File(destFile.absolutePath + "-journal").delete()
+            FileInputStream(tempFile).use { input ->
+                FileOutputStream(destFile).use { out -> input.copyTo(out) }
+            }
+            // Re-open and run onCreate/onUpgrade for any missing secondary tables/columns cleanly.
+            writableDatabase
+        } catch (t: Throwable) {
+            close()
+            if (hadExisting && rollbackFile.exists()) {
+                runCatching {
+                    File(destFile.absolutePath + "-wal").delete()
+                    File(destFile.absolutePath + "-shm").delete()
+                    File(destFile.absolutePath + "-journal").delete()
+                    FileInputStream(rollbackFile).use { input ->
+                        FileOutputStream(destFile).use { out -> input.copyTo(out) }
+                    }
+                }
+            }
+            throw t
+        } finally {
+            runCatching { rollbackFile.delete() }
+        }
     }
 
     companion object {

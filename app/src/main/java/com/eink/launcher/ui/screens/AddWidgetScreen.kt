@@ -53,7 +53,9 @@ import com.eink.launcher.model.WidgetType
 import com.eink.launcher.ui.components.EInkButton
 import com.eink.launcher.ui.components.EInkCard
 import com.eink.launcher.ui.components.EInkDivider
+import com.eink.launcher.ui.components.EInkStatusBanner
 import com.eink.launcher.ui.components.EInkText
+import com.eink.launcher.ui.components.LocalStatusBanner
 import com.eink.launcher.ui.dialogs.EInkTextInput
 import com.eink.launcher.ui.theme.EInkColors
 import com.eink.launcher.ui.theme.EInkTypography
@@ -122,27 +124,34 @@ fun AddWidgetScreen(
         )
     }
 
+    val statusBanner = LocalStatusBanner.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(EInkColors.White)
-                .padding(14.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp)
             ) {
-                EInkText(
-                    text = "Add Widgets",
-                    style = EInkTypography.HeaderTitle.copy(fontSize = 20.sp)
-                )
-                EInkButton(label = "Close", onClick = onDismiss)
-            }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    EInkText(
+                        text = "Add Widgets",
+                        style = EInkTypography.HeaderTitle.copy(fontSize = 20.sp),
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    EInkButton(label = "Close", onClick = onDismiss)
+                }
 
             Spacer(Modifier.height(10.dp))
 
@@ -412,6 +421,15 @@ fun AddWidgetScreen(
                         }
                     }
                 }
+            }
+            }
+            if (statusBanner != null) {
+                EInkStatusBanner(
+                    state = statusBanner,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(16.dp)
+                )
             }
         }
     }

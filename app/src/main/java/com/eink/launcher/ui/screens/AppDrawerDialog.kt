@@ -137,7 +137,9 @@ fun AppDrawerDialog(
                 ) {
                     EInkText(
                         text = "All Apps",
-                        style = EInkTypography.HeaderTitle.copy(fontSize = 20.sp)
+                        style = EInkTypography.HeaderTitle.copy(fontSize = 20.sp),
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

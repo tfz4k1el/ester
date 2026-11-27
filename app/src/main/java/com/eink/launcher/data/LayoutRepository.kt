@@ -28,6 +28,7 @@ class LayoutRepository(private val context: Context) {
     private val layoutFile: File
         get() = File(context.filesDir, "launcher_layout.json")
 
+    @Synchronized
     fun load(): PersistedLauncherData {
         if (!layoutFile.exists()) {
             val defaults = defaultData()
@@ -43,10 +44,16 @@ class LayoutRepository(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun save(data: PersistedLauncherData) {
         runCatching {
+            val parent = layoutFile.parentFile?.apply { if (!exists()) mkdirs() }
             val encoded = json.encodeToString(data)
-            val tmpFile = File(layoutFile.parentFile, "${layoutFile.name}.tmp")
+            val tmpFile = if (parent != null) {
+                File.createTempFile("launcher_layout_", ".tmp", parent)
+            } else {
+                File("${layoutFile.path}.tmp")
+            }
             tmpFile.writeText(encoded)
             if (!tmpFile.renameTo(layoutFile)) {
                 layoutFile.writeText(encoded)
@@ -88,15 +95,25 @@ class LayoutRepository(private val context: Context) {
             pageCount = data.grid.pageCount.coerceIn(1, 6),
             pageHeaderTitle = data.grid.pageHeaderTitle.ifBlank { "Desktop" }
         )
+        val seenIds = mutableSetOf<String>()
+        val dedupedWidgets = data.widgets.mapIndexed { idx, w ->
+            val safeId = if (w.id.isNotBlank() && seenIds.add(w.id)) w.id else "w_${idx}_${System.nanoTime()}"
+            if (safeId == w.id) w else w.copy(id = safeId)
+        }
         val normalizedWidgets = GridSolver.normalizeAllWidgets(
-            widgets = data.widgets,
+            widgets = dedupedWidgets,
             gridCols = safeGrid.columns,
             gridRows = safeGrid.rows,
             pageCount = safeGrid.pageCount
         )
-        return data.copy(grid = safeGrid, widgets = normalizedWidgets)
+        return data.copy(
+            schemaVersion = maxOf(data.schemaVersion, 3),
+            grid = safeGrid,
+            widgets = normalizedWidgets
+        )
     }
 
+    @Synchronized
     fun resetToDefault(): PersistedLauncherData {
         val defaults = defaultData()
         save(defaults)

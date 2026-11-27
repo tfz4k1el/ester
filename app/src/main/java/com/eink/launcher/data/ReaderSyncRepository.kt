@@ -114,12 +114,20 @@ class ReaderSyncRepository(
         val history = KoreaderReader.readHistory(koDir)
         val candidateEntries = buildList {
             addAll(history.take(5))
-            if (koSettings.lastFile.isNotBlank() &&
-                none { it.filePath == koSettings.lastFile }
-            ) {
-                add(KoreaderHistoryEntry(filePath = koSettings.lastFile, lastReadMs = 0L))
+            if (koSettings.lastFile.isNotBlank()) {
+                val canonicalLast = KoreaderReader.canonicalStoragePath(koSettings.lastFile)
+                if (none { KoreaderReader.canonicalStoragePath(it.filePath) == canonicalLast }) {
+                    add(KoreaderHistoryEntry(filePath = koSettings.lastFile, lastReadMs = 0L))
+                }
             }
         }
+
+        data class Candidate(
+            val bookFile: File?,
+            val meta: KoreaderBookMetadata?,
+            val matchingStat: KoreaderBookStat?,
+            val lastReadMs: Long
+        )
 
         val candidates = candidateEntries.mapNotNull { entry ->
             val bookFile = File(entry.filePath)
@@ -129,33 +137,48 @@ class ReaderSyncRepository(
             } else {
                 null
             }
-            val extracted = if (exists) {
-                BookCoverExtractor.extract(context, bookFile)
-            } else {
-                ExtractedBookInfo()
-            }
             val partialHash = if (exists) KoreaderReader.partialMd5(bookFile) else null
-            val matchingStat = findMatchingStat(koStats, partialHash, extracted.title, meta?.title)
+            val matchingStat = findMatchingStat(
+                koStats = koStats,
+                partialHash = partialHash,
+                extractedTitle = "",
+                metaTitle = meta?.title
+            )
             val timestamp = maxOf(
                 entry.lastReadMs,
                 meta?.lastModifiedMs ?: 0L,
                 (matchingStat?.lastOpenSec ?: 0L) * 1000L
             )
             if (!exists && matchingStat == null) return@mapNotNull null
-            buildKoreaderSyncedBook(
+            Candidate(
                 bookFile = if (exists) bookFile else null,
                 meta = meta,
-                extracted = extracted,
                 matchingStat = matchingStat,
-                koPackage = koPackage,
                 lastReadMs = timestamp
             )
         }
 
-        val bestFromFiles = candidates.maxWithOrNull(
-            compareBy<SyncedBookInfo> { it.bookFilePath.isNotBlank() }.thenBy { it.lastReadMs }
+        val winner = candidates.maxWithOrNull(
+            compareBy<Candidate> { it.bookFile != null }.thenBy { it.lastReadMs }
         )
-        if (bestFromFiles != null) return bestFromFiles
+        if (winner != null) {
+            val extracted = winner.bookFile?.let { BookCoverExtractor.extract(context, it) }
+                ?: ExtractedBookInfo()
+            val resolvedStat = winner.matchingStat ?: findMatchingStat(
+                koStats = koStats,
+                partialHash = null,
+                extractedTitle = extracted.title,
+                metaTitle = winner.meta?.title
+            )
+            return buildKoreaderSyncedBook(
+                bookFile = winner.bookFile,
+                meta = winner.meta,
+                extracted = extracted,
+                matchingStat = resolvedStat,
+                koPackage = koPackage,
+                lastReadMs = winner.lastReadMs
+            )
+        }
 
         val statOnly = koStats.books.firstOrNull() ?: return null
         return buildKoreaderSyncedBook(
@@ -241,72 +264,96 @@ class ReaderSyncRepository(
     }
 
     private fun loadLatestNeoReaderBook(): SyncedBookInfo? {
-        val cols = arrayOf("nativeAbsolutePath", "title", "authors", "progress", "lastAccess", "readingStatus")
-        var best: SyncedBookInfo? = null
+        data class NeoRow(
+            val path: String,
+            val rawTitle: String,
+            val rawAuthors: String,
+            val progressStr: String,
+            val lastAccess: Long,
+            val readingStatus: Int
+        )
+
+        var bestRow: NeoRow? = null
         runCatching {
-            context.contentResolver.query(NEO_METADATA_URI, cols, null, null, null)?.use { cur ->
+            val cols = arrayOf("nativeAbsolutePath", "title", "authors", "progress", "lastAccess", "readingStatus")
+            val cursor = runCatching {
+                context.contentResolver.query(NEO_METADATA_URI, cols, null, null, null)
+            }.getOrNull() ?: context.contentResolver.query(NEO_METADATA_URI, null, null, null, null)
+
+            cursor?.use { cur ->
+                val pathIdx = cur.getColumnIndex("nativeAbsolutePath")
+                val titleIdx = cur.getColumnIndex("title")
+                val authorsIdx = cur.getColumnIndex("authors")
+                val progressIdx = cur.getColumnIndex("progress")
+                val lastAccessIdx = cur.getColumnIndex("lastAccess")
+                val statusIdx = cur.getColumnIndex("readingStatus")
+                if (lastAccessIdx < 0) return@use
+
                 while (cur.moveToNext()) {
-                    val path = cur.getString(0).orEmpty()
-                    val lastAccess = cur.getLong(4)
+                    val lastAccess = cur.getLong(lastAccessIdx)
                     if (lastAccess <= 0L) continue
-                    val rawTitle = cur.getString(1).orEmpty().trim()
-                    val rawAuthors = cur.getString(2).orEmpty()
-                        .replace("[", "")
-                        .replace("]", "")
-                        .replace("\"", "")
-                        .trim()
-                    val progressStr = cur.getString(3).orEmpty()
-                    val readingStatus = cur.getInt(5)
-                    val finished = readingStatus == 2
-
-                    var pct = if (finished) 100 else 0
-                    var pageSummary = ""
-                    if (progressStr.contains("/")) {
-                        val parts = progressStr.split("/")
-                        val curPage = parts.getOrNull(0)?.trim()?.toFloatOrNull()
-                        val totalPages = parts.getOrNull(1)?.trim()?.toFloatOrNull()
-                        if (curPage != null && totalPages != null && totalPages > 0f) {
-                            pct = ((curPage / totalPages) * 100f).roundToInt().coerceIn(0, 100)
-                            if (totalPages > 1f) {
-                                pageSummary = "p. ${curPage.roundToInt()} of ${totalPages.roundToInt()}"
-                            }
-                        }
-                    }
-
-                    val file = path.takeIf { it.isNotBlank() }?.let { File(it) }
-                    val extracted = if (file != null && file.isFile) {
-                        BookCoverExtractor.extract(context, file)
-                    } else {
-                        ExtractedBookInfo()
-                    }
-                    val title = rawTitle.ifBlank {
-                        extracted.title.ifBlank { file?.let { titleFromFilename(it.name) } ?: "Untitled Book" }
-                    }
-                    val author = rawAuthors.ifBlank { extracted.author }
-                    val statusLabel = when {
-                        finished -> "Finished"
-                        pageSummary.isNotBlank() -> "$pageSummary · NeoReader"
-                        else -> "NeoReader"
-                    }
-
-                    val candidate = SyncedBookInfo(
-                        title = title,
-                        author = author,
-                        progressPercent = if (finished) 100 else pct,
-                        timeLeftLabel = statusLabel,
-                        coverImagePath = extracted.coverPath,
-                        bookFilePath = file?.takeIf { it.isFile }?.absolutePath.orEmpty(),
-                        readerPackage = NEOREADER_PACKAGE,
-                        sourceLabel = "NeoReader",
-                        lastReadMs = lastAccess
+                    if (bestRow != null && lastAccess <= bestRow!!.lastAccess) continue
+                    bestRow = NeoRow(
+                        path = if (pathIdx >= 0) cur.getString(pathIdx).orEmpty() else "",
+                        rawTitle = if (titleIdx >= 0) cur.getString(titleIdx).orEmpty().trim() else "",
+                        rawAuthors = if (authorsIdx >= 0) {
+                            cur.getString(authorsIdx).orEmpty()
+                                .replace("[", "")
+                                .replace("]", "")
+                                .replace("\"", "")
+                                .trim()
+                        } else "",
+                        progressStr = if (progressIdx >= 0) cur.getString(progressIdx).orEmpty() else "",
+                        lastAccess = lastAccess,
+                        readingStatus = if (statusIdx >= 0) cur.getInt(statusIdx) else 0
                     )
-                    if (best == null || candidate.lastReadMs > best!!.lastReadMs) {
-                        best = candidate
-                    }
                 }
             }
         }
-        return best
+
+        val row = bestRow ?: return null
+        val finished = row.readingStatus == 2
+        var pct = if (finished) 100 else 0
+        var pageSummary = ""
+        if (row.progressStr.contains("/")) {
+            val parts = row.progressStr.split("/")
+            val curPage = parts.getOrNull(0)?.trim()?.toFloatOrNull()
+            val totalPages = parts.getOrNull(1)?.trim()?.toFloatOrNull()
+            if (curPage != null && totalPages != null && totalPages > 0f) {
+                pct = ((curPage / totalPages) * 100f).roundToInt().coerceIn(0, 100)
+                if (totalPages > 1f) {
+                    pageSummary = "p. ${curPage.roundToInt()} of ${totalPages.roundToInt()}"
+                }
+            }
+        }
+
+        val file = row.path.takeIf { it.isNotBlank() }?.let { File(it) }
+        val extracted = if (file != null && file.isFile) {
+            BookCoverExtractor.extract(context, file)
+        } else {
+            ExtractedBookInfo()
+        }
+        val title = row.rawTitle.ifBlank {
+            extracted.title.ifBlank { file?.let { titleFromFilename(it.name) } ?: "Untitled Book" }
+        }
+        val author = row.rawAuthors.ifBlank { extracted.author }
+        val statusLabel = when {
+            finished -> "Finished"
+            pageSummary.isNotBlank() -> "$pageSummary · NeoReader"
+            else -> "NeoReader"
+        }
+
+        return SyncedBookInfo(
+            title = title,
+            author = author,
+            progressPercent = if (finished) 100 else pct,
+            timeLeftLabel = statusLabel,
+            coverImagePath = extracted.coverPath,
+            bookFilePath = file?.takeIf { it.isFile }?.absolutePath.orEmpty(),
+            readerPackage = NEOREADER_PACKAGE,
+            sourceLabel = "NeoReader",
+            lastReadMs = row.lastAccess
+        )
     }
 
     private fun readUsageMinutesByPackageAndDay(
@@ -322,6 +369,7 @@ class ReaderSyncRepository(
         val event = UsageEvents.Event()
 
         var openPkg: String? = null
+        var openClass: String? = null
         var openAt = 0L
         val msByPkgDay = mutableMapOf<String, MutableMap<String, Long>>()
 
@@ -345,20 +393,33 @@ class ReaderSyncRepository(
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
                     openPkg?.let { recordSession(it, openAt, event.timeStamp) }
-                    openPkg = if (event.packageName in trackedPackages) event.packageName else null
+                    if (event.packageName in trackedPackages) {
+                        openPkg = event.packageName
+                        openClass = event.className
+                    } else {
+                        openPkg = null
+                        openClass = null
+                    }
                     openAt = event.timeStamp
                 }
                 UsageEvents.Event.ACTIVITY_PAUSED,
                 UsageEvents.Event.ACTIVITY_STOPPED -> {
-                    if (openPkg != null && openPkg == event.packageName) {
+                    val matchesActivity = openClass.isNullOrEmpty() ||
+                        event.className.isNullOrEmpty() ||
+                        openClass == event.className
+                    if (openPkg != null && openPkg == event.packageName && matchesActivity) {
                         recordSession(openPkg!!, openAt, event.timeStamp)
                         openPkg = null
+                        openClass = null
                     }
                 }
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE,
-                UsageEvents.Event.DEVICE_SHUTDOWN -> {
+                UsageEvents.Event.KEYGUARD_SHOWN,
+                UsageEvents.Event.DEVICE_SHUTDOWN,
+                UsageEvents.Event.DEVICE_STARTUP -> {
                     openPkg?.let { recordSession(it, openAt, event.timeStamp) }
                     openPkg = null
+                    openClass = null
                 }
             }
         }

@@ -1,6 +1,7 @@
 package com.eink.launcher
 
 import android.app.Activity
+import android.app.NotificationManager
 import android.appwidget.AppWidgetManager
 import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
@@ -8,10 +9,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -19,14 +22,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,7 +43,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
-import com.eink.launcher.ui.components.EInkText
+import com.eink.launcher.ui.components.EInkStatusBanner
+import com.eink.launcher.ui.components.LocalStatusBanner
+import com.eink.launcher.ui.components.StatusBannerState
 import com.eink.launcher.ui.dialogs.CurrentlyReadingSettingsDialog
 import com.eink.launcher.ui.dialogs.EsterMenuDialog
 import com.eink.launcher.ui.dialogs.GridSettingsDialog
@@ -63,10 +65,7 @@ import com.eink.launcher.ui.dialogs.WidgetSpanDialog
 import com.eink.launcher.ui.screens.AddWidgetScreen
 import com.eink.launcher.ui.screens.AppDrawerDialog
 import com.eink.launcher.ui.screens.DesktopScreen
-import com.eink.launcher.ui.theme.EInkColors
-import com.eink.launcher.ui.theme.EInkShapes
 import com.eink.launcher.ui.theme.EInkTheme
-import com.eink.launcher.ui.theme.EInkTypography
 import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
@@ -74,6 +73,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
 
     private var hasAnyOverlayOpen = false
+    private var isFirstStart = true
 
     private val bindWidgetLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -100,6 +100,8 @@ class MainActivity : ComponentActivity() {
     ) { uri ->
         if (uri != null) {
             viewModel.handlePickedImageUri(uri)
+        } else {
+            viewModel.clearImagePickerTarget()
         }
     }
 
@@ -108,6 +110,8 @@ class MainActivity : ComponentActivity() {
     ) { uri ->
         if (uri != null) {
             viewModel.handlePickedImageUri(uri)
+        } else {
+            viewModel.clearImagePickerTarget()
         }
     }
 
@@ -161,6 +165,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val packageChangeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            viewModel.refreshAfterPackageChange()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -184,7 +194,22 @@ class MainActivity : ComponentActivity() {
             val showGalleryPicker by viewModel.showGalleryPicker.collectAsState()
             val deviceImages by viewModel.deviceImages.collectAsState()
 
+            val bannerState = state.statusMessage?.let { msg ->
+                StatusBannerState(
+                    message = msg,
+                    isAccessibilityPrompt = state.statusActionAccessibility,
+                    onTap = {
+                        val openAcc = state.statusActionAccessibility
+                        viewModel.clearStatusMessage()
+                        if (openAcc) {
+                            viewModel.appRepo.openAccessibilitySettings()
+                        }
+                    }
+                )
+            }
+
             EInkTheme(settings = state.layout.themeSettings) {
+                CompositionLocalProvider(LocalStatusBanner provides bannerState) {
                 var showAllApps by rememberSaveable { mutableStateOf(false) }
                 var showEsterMenu by rememberSaveable { mutableStateOf(false) }
                 var showLauncherSettings by rememberSaveable { mutableStateOf(false) }
@@ -371,6 +396,7 @@ class MainActivity : ComponentActivity() {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/tfz4k1el/ester"))
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                             runCatching { startActivity(intent) }
+                                .onFailure { viewModel.showMessage("No browser app found (github.com/tfz4k1el/ester)") }
                         },
                         onReportBug = {
                             val subject = Uri.encode("ester v${BuildConfig.VERSION_NAME} Bug Report")
@@ -379,6 +405,7 @@ class MainActivity : ComponentActivity() {
                                 Uri.parse("mailto:hafizyoosuf710@gmail.com?subject=$subject")
                             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                             runCatching { startActivity(intent) }
+                                .onFailure { viewModel.showMessage("No email app found — report issues at github.com/tfz4k1el/ester") }
                         },
                         dbSummary = state.dbSummary,
                         hasAllFilesAccess = state.hasAllFilesAccess,
@@ -495,13 +522,20 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onOpenWidgetSettings = { target ->
-                            editingPlacementWidget = null
+                            if (isAddingNew) {
+                                viewModel.updatePendingDraftPlacement(target)
+                            } else {
+                                editingPlacementWidget = null
+                            }
                             viewModel.setConfiguringWidgetId(target.id)
                         },
                         onConfigureAndroidWidget = { target ->
                             if (isAddingNew) {
                                 viewModel.commitDraftWidget(target)
                             } else {
+                                if (target != editingPlacementWidget) {
+                                    viewModel.updateWidgetPlacement(target)
+                                }
                                 editingPlacementWidget = null
                                 val cfg = viewModel.hostManager.getProviderInfo(target.appWidgetId)?.configure
                                 if (cfg != null) {
@@ -658,32 +692,14 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                val msg = state.statusMessage
-                if (msg != null) {
-                    val dismissInteraction = remember { MutableInteractionSource() }
-                    Box(
+                if (bannerState != null) {
+                    EInkStatusBanner(
+                        state = bannerState,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(16.dp)
-                            .background(EInkColors.Black, EInkShapes.SmallBoxCorner)
-                            .border(1.5.dp, EInkColors.Black, EInkShapes.SmallBoxCorner)
-                            .clickable(
-                                interactionSource = dismissInteraction,
-                                indication = null
-                            ) {
-                                val openAcc = state.statusActionAccessibility
-                                viewModel.clearStatusMessage()
-                                if (openAcc) {
-                                    viewModel.appRepo.openAccessibilitySettings()
-                                }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        EInkText(
-                            text = if (state.statusActionAccessibility) "$msg  (tap to open)" else "$msg  (tap to dismiss)",
-                            style = EInkTypography.Body.copy(color = EInkColors.White)
-                        )
-                    }
+                    )
+                }
                 }
                 }
             }
@@ -729,20 +745,41 @@ class MainActivity : ComponentActivity() {
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_DATE_CHANGED)
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
             addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
             @Suppress("DEPRECATION")
             addAction(ConnectivityManager.CONNECTIVITY_ACTION)
         }
         ContextCompat.registerReceiver(this, systemStatusReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
-        viewModel.refreshStatus()
-        viewModel.reloadAppsAndProviders()
-        viewModel.refreshAllWidgetData()
+
+        val pkgFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        ContextCompat.registerReceiver(this, packageChangeReceiver, pkgFilter, ContextCompat.RECEIVER_EXPORTED)
+
+        if (isFirstStart) {
+            isFirstStart = false
+            viewModel.refreshStatus()
+            viewModel.refreshWeatherOnly()
+        } else {
+            viewModel.refreshStatus()
+            viewModel.reloadAppsAndProviders()
+            viewModel.refreshAllWidgetData()
+        }
     }
 
     override fun onStop() {
         super.onStop()
         runCatching { unregisterReceiver(systemStatusReceiver) }
+        runCatching { unregisterReceiver(packageChangeReceiver) }
         viewModel.stopWidgetHost()
     }
 
