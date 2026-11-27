@@ -1,15 +1,15 @@
-# E-Ink Desktop — JSON Widget Specification
+# ester — JSON Widget Specification
 
-Custom widgets inside **E-Ink Desktop** are driven by plain JSON so you can feed data from scripts, Termux, local files, or HTTP APIs without changing launcher code.
+Custom widgets inside **ester** are driven by plain JSON so you can feed data from scripts, Termux, local files, or HTTP APIs without changing launcher code.
 
 ---
 
 ## 1. Data Sources (per widget)
 
-Long-press any JSON-capable widget → **Edit JSON / Data** to choose how it loads data:
+Long-press any JSON-capable widget → **Settings** to choose how it loads data:
 
 1. **Inline JSON** — stored directly inside the launcher.
-2. **Local JSON File** — path on device (e.g. `/sdcard/Documents/EInkLauncher/weather.json`, or relative filename inside `Documents/EInkLauncher/`).
+2. **Local JSON File** — path on device (e.g. `/sdcard/Documents/ester/weather.json`, or relative filename inside `Documents/ester/`).
 3. **HTTP JSON URL** — GET request returning JSON (refreshed on `↻` or app resume).
 4. **External Broadcast Push** — push JSON directly from ADB, Termux, or Tasker:
    ```sh
@@ -61,22 +61,21 @@ Supported `blocks[].type`:
 
 > **Tip:** Arbitrary flat JSON objects (e.g. `{"temp":"24C","humidity":"51%"}`) are also auto-rendered into key/value rows even without a `blocks` array.
 
-### B. `PROGRESS_CARD` (Book / Media / Project Card)
+### B. `READING_STREAK` (Reading Analytics)
 
 ```json
 {
   "version": 1,
-  "title": "The Psychology of Money",
-  "author": "Morgan Housel",
-  "status": "Read: 5% · <1 min",
-  "progress": 0.05,
-  "coverText": "The\nPsychology\nof\nMoney",
-  "coverBase64": "",
-  "tapAction": { "type": "launch_app", "packageName": "com.onyx.kreader" }
+  "title": "Reading",
+  "streak": 6,
+  "todayAmount": 35,
+  "dailyGoal": 45,
+  "goalUnit": "min",
+  "weeklyMinutes": [20, 45, 30, 50, 40, 25, 35]
 }
 ```
 
-### C. `MONTH_PROGRESS` (Habit / Milestone Matrix Override)
+### C. `MONTH_PROGRESS` (Matrix Progress Override)
 
 ```json
 {
@@ -104,7 +103,7 @@ Supported `blocks[].type`:
 
 ## 3. Resizing Widgets (No Dragging)
 
-Long-press **any** widget (built-in, JSON, shortcut, or third-party Android widget) to open the **Grid Span Popup**:
+Long-press **any** widget (built-in, JSON, shortcut, quick tile, or third-party Android widget) to open the **Grid Span Popup**:
 - Dial **Columns (Width)** and **Rows (Height)** using `−` / `+`
 - Dial **Start Column**, **Start Row**, and **Desktop Page**
 - View the live cell occupancy grid (`Auto-Fit` resolves overlaps)

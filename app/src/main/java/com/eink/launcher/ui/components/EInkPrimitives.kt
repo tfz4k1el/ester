@@ -43,6 +43,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.eink.launcher.ui.theme.EInkColors
 import com.eink.launcher.ui.theme.EInkShapes
 import com.eink.launcher.ui.theme.EInkTypography
+import com.eink.launcher.ui.theme.LocalEInkShapes
+import com.eink.launcher.ui.theme.LocalEInkThemeConfig
 
 @Composable
 fun EInkText(
@@ -52,10 +54,20 @@ fun EInkText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Ellipsis
 ) {
+    val themeCfg = LocalEInkThemeConfig.current
+    val scaledSize = if (style.fontSize != androidx.compose.ui.unit.TextUnit.Unspecified) {
+        style.fontSize * themeCfg.textScale
+    } else {
+        style.fontSize
+    }
+    val effectiveStyle = style.copy(
+        fontSize = scaledSize,
+        fontFamily = themeCfg.fontFamily ?: style.fontFamily
+    )
     BasicText(
         text = text,
         modifier = modifier,
-        style = style,
+        style = effectiveStyle,
         maxLines = maxLines,
         overflow = overflow
     )
@@ -70,6 +82,7 @@ fun EInkCard(
     onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val cardShape = LocalEInkShapes.current.cardCorner
     val interaction = remember { MutableInteractionSource() }
     val clickMod = if (onClick != null || onLongClick != null) {
         Modifier.combinedClickable(
@@ -83,9 +96,9 @@ fun EInkCard(
     }
     Box(
         modifier = modifier
-            .clip(EInkShapes.CardCorner)
+            .clip(cardShape)
             .background(EInkColors.White)
-            .border(border, EInkShapes.CardCorner)
+            .border(border, cardShape)
             .then(clickMod),
         content = content
     )
@@ -99,6 +112,7 @@ fun EInkButton(
     filled: Boolean = false,
     enabled: Boolean = true
 ) {
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
     val bg = when {
         !enabled -> EInkColors.White
         filled -> EInkColors.Black
@@ -113,9 +127,9 @@ fun EInkButton(
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
-            .clip(EInkShapes.SmallBoxCorner)
+            .clip(smallShape)
             .background(bg)
-            .border(1.5.dp, borderColor, EInkShapes.SmallBoxCorner)
+            .border(1.5.dp, borderColor, smallShape)
             .clickable(
                 enabled = enabled,
                 interactionSource = interaction,
@@ -141,13 +155,23 @@ fun EInkIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 36.dp,
+    bordered: Boolean = false,
+    enabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
     val interaction = remember { MutableInteractionSource() }
+    val borderMod = if (bordered) {
+        Modifier.border(1.5.dp, if (enabled) EInkColors.Black else EInkColors.MidGray, smallShape)
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .size(size)
+            .then(borderMod)
             .clickable(
+                enabled = enabled,
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick
@@ -166,8 +190,10 @@ fun EInkStepper(
     maxValue: Int,
     onValueChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    step: Int = 1,
     suffix: String = ""
 ) {
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -185,14 +211,14 @@ fun EInkStepper(
             EInkButton(
                 label = "−",
                 enabled = value > minValue,
-                onClick = { if (value > minValue) onValueChange(value - 1) },
+                onClick = { if (value > minValue) onValueChange((value - step).coerceAtLeast(minValue)) },
                 modifier = Modifier.size(40.dp)
             )
             Box(
                 modifier = Modifier
                     .widthIn(min = 56.dp)
                     .height(40.dp)
-                    .border(1.dp, EInkColors.Black, EInkShapes.SmallBoxCorner)
+                    .border(1.dp, EInkColors.Black, smallShape)
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -205,7 +231,7 @@ fun EInkStepper(
             EInkButton(
                 label = "+",
                 enabled = value < maxValue,
-                onClick = { if (value < maxValue) onValueChange(value + 1) },
+                onClick = { if (value < maxValue) onValueChange((value + step).coerceAtMost(maxValue)) },
                 modifier = Modifier.size(40.dp)
             )
         }
@@ -230,6 +256,7 @@ fun EInkDialogFrame(
     maxWidth: Dp = 480.dp,
     content: @Composable () -> Unit
 ) {
+    val cardShape = LocalEInkShapes.current.cardCorner
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -244,8 +271,8 @@ fun EInkDialogFrame(
                 modifier = Modifier
                     .widthIn(max = maxWidth)
                     .fillMaxWidth()
-                    .background(EInkColors.White, EInkShapes.CardCorner)
-                    .border(2.dp, EInkColors.Black, EInkShapes.CardCorner)
+                    .background(EInkColors.White, cardShape)
+                    .border(2.dp, EInkColors.Black, cardShape)
                     .padding(16.dp)
             ) {
                 Row(
@@ -259,12 +286,140 @@ fun EInkDialogFrame(
                         modifier = Modifier.weight(1f),
                         maxLines = 1
                     )
-                    EInkButton(label = "✕", onClick = onDismiss, modifier = Modifier.size(34.dp))
+                    EInkIconButton(onClick = onDismiss, size = 34.dp, bordered = true) {
+                        CloseIcon(size = 14.dp)
+                    }
                 }
                 EInkDivider(modifier = Modifier.padding(vertical = 10.dp))
                 content()
             }
         }
+    }
+}
+
+@Composable
+fun CloseIcon(modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val stroke = 2.dp.toPx()
+        val pad = 2.dp.toPx()
+        drawLine(EInkColors.Black, Offset(pad, pad), Offset(this.size.width - pad, this.size.height - pad), strokeWidth = stroke, cap = StrokeCap.Square)
+        drawLine(EInkColors.Black, Offset(this.size.width - pad, pad), Offset(pad, this.size.height - pad), strokeWidth = stroke, cap = StrokeCap.Square)
+    }
+}
+
+@Composable
+fun MoreDotsIcon(modifier: Modifier = Modifier, size: Dp = 18.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val r = 1.6.dp.toPx()
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val d = 5.dp.toPx()
+        drawCircle(EInkColors.Black, radius = r, center = Offset(cx, cy - d))
+        drawCircle(EInkColors.Black, radius = r, center = Offset(cx, cy))
+        drawCircle(EInkColors.Black, radius = r, center = Offset(cx, cy + d))
+    }
+}
+
+@Composable
+fun ChevronLeftIcon(modifier: Modifier = Modifier, size: Dp = 12.dp, enabled: Boolean = true) {
+    Canvas(modifier = modifier.size(size)) {
+        val color = if (enabled) EInkColors.Black else EInkColors.MidGray
+        val stroke = 1.8.dp.toPx()
+        val path = Path().apply {
+            moveTo(this@Canvas.size.width * 0.68f, this@Canvas.size.height * 0.2f)
+            lineTo(this@Canvas.size.width * 0.32f, this@Canvas.size.height * 0.5f)
+            lineTo(this@Canvas.size.width * 0.68f, this@Canvas.size.height * 0.8f)
+        }
+        drawPath(path, color = color, style = Stroke(width = stroke, cap = StrokeCap.Square, join = StrokeJoin.Miter))
+    }
+}
+
+@Composable
+fun ChevronRightIcon(modifier: Modifier = Modifier, size: Dp = 12.dp, enabled: Boolean = true) {
+    Canvas(modifier = modifier.size(size)) {
+        val color = if (enabled) EInkColors.Black else EInkColors.MidGray
+        val stroke = 1.8.dp.toPx()
+        val path = Path().apply {
+            moveTo(this@Canvas.size.width * 0.32f, this@Canvas.size.height * 0.2f)
+            lineTo(this@Canvas.size.width * 0.68f, this@Canvas.size.height * 0.5f)
+            lineTo(this@Canvas.size.width * 0.32f, this@Canvas.size.height * 0.8f)
+        }
+        drawPath(path, color = color, style = Stroke(width = stroke, cap = StrokeCap.Square, join = StrokeJoin.Miter))
+    }
+}
+
+@Composable
+fun EsterLogoIcon(modifier: Modifier = Modifier, size: Dp = 20.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val stroke = 1.6.dp.toPx()
+        val pad = 2.dp.toPx()
+        drawRoundRect(
+            color = EInkColors.Black,
+            topLeft = Offset(pad, pad),
+            size = Size(this.size.width - pad * 2, this.size.height - pad * 2),
+            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+            style = Stroke(width = stroke)
+        )
+        drawLine(EInkColors.Black, Offset(pad + 3.dp.toPx(), this.size.height * 0.36f), Offset(this.size.width - pad - 3.dp.toPx(), this.size.height * 0.36f), strokeWidth = stroke)
+        drawLine(EInkColors.Black, Offset(pad + 3.dp.toPx(), this.size.height * 0.52f), Offset(this.size.width - pad - 5.dp.toPx(), this.size.height * 0.52f), strokeWidth = stroke)
+        drawLine(EInkColors.Black, Offset(pad + 3.dp.toPx(), this.size.height * 0.68f), Offset(this.size.width - pad - 3.dp.toPx(), this.size.height * 0.68f), strokeWidth = stroke)
+    }
+}
+
+@Composable
+fun GridViewIcon(modifier: Modifier = Modifier, size: Dp = 18.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val gap = this.size.width * 0.14f
+        val cell = (this.size.width - gap * 3) / 2f
+        val stroke = 1.4.dp.toPx()
+        for (r in 0..1) {
+            for (c in 0..1) {
+                drawRect(
+                    color = EInkColors.Black,
+                    topLeft = Offset(gap + c * (cell + gap), gap + r * (cell + gap)),
+                    size = Size(cell, cell),
+                    style = Stroke(width = stroke)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ListViewIcon(modifier: Modifier = Modifier, size: Dp = 18.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val stroke = 1.6.dp.toPx()
+        val l = 2.dp.toPx()
+        val r = this.size.width - 2.dp.toPx()
+        for (yFrac in listOf(0.26f, 0.50f, 0.74f)) {
+            drawLine(EInkColors.Black, Offset(l, this.size.height * yFrac), Offset(r, this.size.height * yFrac), strokeWidth = stroke)
+        }
+    }
+}
+
+@Composable
+fun ArrowUpIcon(modifier: Modifier = Modifier, size: Dp = 20.dp, color: Color = EInkColors.Black) {
+    Canvas(modifier = modifier.size(size)) {
+        val stroke = 2.dp.toPx()
+        val path = Path().apply {
+            moveTo(this@Canvas.size.width * 0.25f, this@Canvas.size.height * 0.62f)
+            lineTo(this@Canvas.size.width * 0.50f, this@Canvas.size.height * 0.34f)
+            lineTo(this@Canvas.size.width * 0.75f, this@Canvas.size.height * 0.62f)
+        }
+        drawPath(path, color = color, style = Stroke(width = stroke, cap = StrokeCap.Square, join = StrokeJoin.Miter))
+    }
+}
+
+@Composable
+fun ArrowDownIcon(modifier: Modifier = Modifier, size: Dp = 20.dp, color: Color = EInkColors.Black) {
+    Canvas(modifier = modifier.size(size)) {
+        val stroke = 2.dp.toPx()
+        val path = Path().apply {
+            moveTo(this@Canvas.size.width * 0.25f, this@Canvas.size.height * 0.38f)
+            lineTo(this@Canvas.size.width * 0.50f, this@Canvas.size.height * 0.66f)
+            lineTo(this@Canvas.size.width * 0.75f, this@Canvas.size.height * 0.38f)
+        }
+        drawPath(path, color = color, style = Stroke(width = stroke, cap = StrokeCap.Square, join = StrokeJoin.Miter))
     }
 }
 
@@ -282,7 +437,6 @@ fun RefreshIcon(modifier: Modifier = Modifier, size: Dp = 20.dp) {
             size = Size(this.size.width - inset * 2, this.size.height - inset * 2),
             style = Stroke(width = stroke, cap = StrokeCap.Square)
         )
-        // Arrowhead at top right
         val ax = this.size.width - inset * 1.15f
         val ay = inset * 2.0f
         val arrow = Path().apply {
@@ -327,7 +481,6 @@ fun BatteryIcon(percent: Int, isCharging: Boolean, modifier: Modifier = Modifier
             cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
             style = Stroke(width = stroke)
         )
-        // Battery terminal nub
         drawRect(
             color = EInkColors.Black,
             topLeft = Offset(bodyW + 1.dp.toPx(), bodyH * 0.28f),

@@ -12,9 +12,11 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Process
+import android.provider.OpenableColumns
 import android.provider.Settings
 import com.eink.launcher.model.AppEntry
 import com.eink.launcher.model.DeviceStatus
+import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -60,7 +62,7 @@ class AppRepository(private val context: Context) {
 
     fun launchApp(packageName: String): Boolean {
         val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         return runCatching {
             context.startActivity(intent)
             true
@@ -70,7 +72,7 @@ class AppRepository(private val context: Context) {
     fun openAppInfo(packageName: String) {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.parse("package:$packageName")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
         runCatching { context.startActivity(intent) }
     }
@@ -78,22 +80,36 @@ class AppRepository(private val context: Context) {
     fun requestUninstall(packageName: String) {
         val intent = Intent(Intent.ACTION_DELETE).apply {
             data = Uri.parse("package:$packageName")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
         runCatching { context.startActivity(intent) }
     }
 
     fun openSystemSettings() {
-        val intent = Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(Settings.ACTION_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         runCatching { context.startActivity(intent) }
     }
 
     fun openWifiSettings() {
-        val intent = Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(Settings.ACTION_WIFI_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         runCatching { context.startActivity(intent) }
     }
 
-    fun buildDefaultLauncherIntent(): Intent? {
+    fun isDefaultLauncher(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val rm = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
+            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                return rm.isRoleHeld(RoleManager.ROLE_HOME)
+            }
+        }
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val res = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        return res?.activityInfo?.packageName == context.packageName
+    }
+
+    fun buildDefaultLauncherIntent(): Intent {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val rm = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
             if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME) && !rm.isRoleHeld(RoleManager.ROLE_HOME)) {
@@ -101,6 +117,51 @@ class AppRepository(private val context: Context) {
             }
         }
         return Intent(Settings.ACTION_HOME_SETTINGS)
+    }
+
+    fun queryDisplayName(uri: Uri): String {
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = c.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "file" } ?: "file"
+    }
+
+    fun copyUriToInternalDir(uri: Uri, subDir: String, desiredName: String? = null): File? {
+        return runCatching {
+            val dir = File(context.filesDir, subDir).apply { if (!exists()) mkdirs() }
+            val rawName = (desiredName ?: queryDisplayName(uri))
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .ifBlank { "file_${System.currentTimeMillis()}" }
+            val target = File(dir, "${System.currentTimeMillis()}_$rawName")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                target.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            if (target.length() <= 0L) {
+                target.delete()
+                null
+            } else {
+                target
+            }
+        }.getOrNull()
+    }
+
+    fun persistReadPermission(uri: Uri) {
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
     }
 
     fun readDeviceStatus(): DeviceStatus {

@@ -25,8 +25,8 @@ import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.ui.components.EInkDivider
 import com.eink.launcher.ui.components.EInkText
 import com.eink.launcher.ui.theme.EInkColors
-import com.eink.launcher.ui.theme.EInkShapes
 import com.eink.launcher.ui.theme.EInkTypography
+import com.eink.launcher.ui.theme.LocalEInkShapes
 import kotlin.math.ceil
 
 @Composable
@@ -45,7 +45,7 @@ fun JsonSduiWidget(
     ) {
         if (dataState.error != null) {
             EInkText(
-                text = widget.title.ifBlank { "JSON Widget" },
+                text = widget.title.ifBlank { "Data Card" },
                 style = EInkTypography.CardTitle,
                 maxLines = 1
             )
@@ -56,7 +56,7 @@ fun JsonSduiWidget(
                 maxLines = 3
             )
             EInkText(
-                text = "Long-press to edit JSON or data source.",
+                text = "Long-press to link a data file.",
                 style = EInkTypography.Caption.copy(fontSize = 10.sp),
                 maxLines = 2
             )
@@ -65,12 +65,12 @@ fun JsonSduiWidget(
 
         if (payload == null) {
             EInkText(
-                text = widget.title.ifBlank { "JSON Widget" },
+                text = widget.title.ifBlank { "Data Card" },
                 style = EInkTypography.CardTitle,
                 maxLines = 1
             )
             EInkText(
-                text = "No JSON data loaded. Long-press to configure.",
+                text = "No data file linked. Long-press to link a file.",
                 style = EInkTypography.Caption,
                 maxLines = 2
             )
@@ -101,6 +101,7 @@ fun JsonSduiWidget(
 
 @Composable
 private fun RenderJsonBlock(block: JsonBlock) {
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
     when (block.type.lowercase()) {
         "header" -> {
             Row(
@@ -116,7 +117,7 @@ private fun RenderJsonBlock(block: JsonBlock) {
                 if (!block.right.isNullOrBlank()) {
                     Box(
                         modifier = Modifier
-                            .border(1.dp, EInkColors.Black, EInkShapes.SmallBoxCorner)
+                            .border(1.dp, EInkColors.Black, smallShape)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         EInkText(
@@ -195,9 +196,9 @@ private fun RenderJsonBlock(block: JsonBlock) {
                                 Box(
                                     modifier = Modifier
                                         .size(11.dp)
-                                        .clip(EInkShapes.SmallBoxCorner)
+                                        .clip(smallShape)
                                         .background(if (isFilled) EInkColors.Black else EInkColors.White)
-                                        .border(1.dp, EInkColors.Black, EInkShapes.SmallBoxCorner)
+                                        .border(1.dp, EInkColors.Black, smallShape)
                                 )
                             }
                         }

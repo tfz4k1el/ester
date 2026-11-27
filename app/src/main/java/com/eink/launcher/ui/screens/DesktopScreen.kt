@@ -1,8 +1,12 @@
 package com.eink.launcher.ui.screens
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,38 +20,62 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eink.launcher.data.WidgetHostManager
 import com.eink.launcher.model.DeviceStatus
 import com.eink.launcher.model.GridConfig
+import com.eink.launcher.model.HabitStatus
+import com.eink.launcher.model.PageIndicatorStyle
+import com.eink.launcher.model.QuickTileStatus
+import com.eink.launcher.model.QuickTileType
+import com.eink.launcher.model.WallpaperConfig
+import com.eink.launcher.model.WallpaperScaleMode
+import com.eink.launcher.model.WeatherData
 import com.eink.launcher.model.WidgetDataState
 import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
 import com.eink.launcher.ui.components.BatteryIcon
+import com.eink.launcher.ui.components.ChevronLeftIcon
+import com.eink.launcher.ui.components.ChevronRightIcon
 import com.eink.launcher.ui.components.EInkCard
 import com.eink.launcher.ui.components.EInkIconButton
 import com.eink.launcher.ui.components.EInkText
+import com.eink.launcher.ui.components.EsterLogoIcon
 import com.eink.launcher.ui.components.MenuIcon
 import com.eink.launcher.ui.components.RefreshIcon
 import com.eink.launcher.ui.components.WifiIcon
 import com.eink.launcher.ui.theme.EInkColors
-import com.eink.launcher.ui.theme.EInkShapes
 import com.eink.launcher.ui.theme.EInkTypography
+import com.eink.launcher.ui.theme.LocalEInkShapes
 import com.eink.launcher.ui.widgets.AndroidWidgetContainer
 import com.eink.launcher.ui.widgets.AppShortcutWidget
 import com.eink.launcher.ui.widgets.CalendarWidget
 import com.eink.launcher.ui.widgets.ClockWidget
+import com.eink.launcher.ui.widgets.HabitTrackerWidget
 import com.eink.launcher.ui.widgets.JsonSduiWidget
 import com.eink.launcher.ui.widgets.MonthProgressWidget
 import com.eink.launcher.ui.widgets.MoonPhaseWidget
-import com.eink.launcher.ui.widgets.ProgressBookWidget
+import com.eink.launcher.ui.widgets.PhotoWidget
+import com.eink.launcher.ui.widgets.QuickTileWidget
+import com.eink.launcher.ui.widgets.ReadingStreakWidget
+import com.eink.launcher.ui.widgets.WeatherWidget
+import java.io.File
+import kotlin.math.abs
 
 @Composable
 fun DesktopScreen(
@@ -65,17 +93,58 @@ fun DesktopScreen(
     onWidgetTap: (WidgetItem, WidgetDataState) -> Unit,
     onWidgetLongPress: (WidgetItem) -> Unit,
     onOpenWifiSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    weatherDataMap: Map<String, WeatherData> = emptyMap(),
+    quickTileStatusMap: Map<QuickTileType, QuickTileStatus> = emptyMap(),
+    wallpaper: WallpaperConfig = WallpaperConfig(),
+    showAppLabels: Boolean = true,
+    monochromeBlackIcons: Boolean = true,
+    appIconLoader: ((String) -> ImageBitmap?)? = null,
+    onOpenEsterMenu: () -> Unit = {},
+    onHabitStatusChange: (WidgetItem, HabitStatus) -> Unit = { _, _ -> }
 ) {
     val pageWidgets = remember(widgets, currentPage) {
         widgets.filter { it.page == currentPage }
     }
+    val wallpaperBitmap = remember(wallpaper.imagePath) {
+        if (wallpaper.imagePath.isNotBlank() && File(wallpaper.imagePath).exists()) {
+            runCatching { BitmapFactory.decodeFile(wallpaper.imagePath)?.asImageBitmap() }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val grayscaleFilter = remember(wallpaper.grayscale) {
+        if (wallpaper.grayscale) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
+    }
+    val swipeThresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
+    val cardShape = LocalEInkShapes.current.cardCorner
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(EInkColors.White)
     ) {
+        if (wallpaperBitmap != null) {
+            Image(
+                bitmap = wallpaperBitmap,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = if (wallpaper.scaleMode == WallpaperScaleMode.CROP) {
+                    ContentScale.Crop
+                } else {
+                    ContentScale.Fit
+                },
+                colorFilter = grayscaleFilter
+            )
+            if (wallpaper.dimAlpha > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(EInkColors.White.copy(alpha = wallpaper.dimAlpha.coerceIn(0f, 0.9f)))
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -89,7 +158,7 @@ fun DesktopScreen(
                 Spacer(Modifier.height(6.dp))
             }
 
-            // Header bar matching the reference image: "Desktop" on left, Refresh & Menu on right
+            // Header bar: Title + Page Indicator on left, Refresh + Ester Logo + Hamburger on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -107,6 +176,7 @@ fun DesktopScreen(
                         PageIndicatorControls(
                             currentPage = currentPage,
                             pageCount = grid.pageCount,
+                            style = grid.pageIndicatorStyle,
                             onPageChange = onPageChange
                         )
                     }
@@ -118,6 +188,9 @@ fun DesktopScreen(
                     EInkIconButton(onClick = onRefreshAll) {
                         RefreshIcon(size = 20.dp)
                     }
+                    EInkIconButton(onClick = onOpenEsterMenu) {
+                        EsterLogoIcon(size = 22.dp)
+                    }
                     EInkIconButton(onClick = onOpenMenu) {
                         MenuIcon(size = 20.dp)
                     }
@@ -126,11 +199,36 @@ fun DesktopScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Responsive widget grid measured to exact screen aspect ratio (e.g. 758x1024)
+            // Responsive widget grid with swipe left/right page gesture (zero animation)
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .pointerInput(currentPage, grid.pageCount) {
+                        if (grid.pageCount <= 1) return@pointerInput
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val delta = change.position - change.previousPosition
+                                totalDx += delta.x
+                                totalDy += delta.y
+                                if (abs(totalDx) > swipeThresholdPx && abs(totalDx) > abs(totalDy) * 1.35f) {
+                                    change.consume()
+                                    if (totalDx < 0 && currentPage < grid.pageCount - 1) {
+                                        onPageChange(currentPage + 1)
+                                    } else if (totalDx > 0 && currentPage > 0) {
+                                        onPageChange(currentPage - 1)
+                                    }
+                                    break
+                                }
+                            }
+                        }
+                    }
             ) {
                 val gap = 10.dp
                 val cols = grid.columns.coerceAtLeast(1)
@@ -143,7 +241,8 @@ fun DesktopScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .border(1.5.dp, EInkColors.Black, EInkShapes.CardCorner)
+                            .background(EInkColors.White.copy(alpha = 0.85f), cardShape)
+                            .border(1.5.dp, EInkColors.Black, cardShape)
                             .clickable(
                                 interactionSource = addInteraction,
                                 indication = null,
@@ -158,59 +257,82 @@ fun DesktopScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             EInkText(
-                                text = "Tap here or open ≡ to add widgets",
+                                text = "Tap here or tap the Ester icon to add widgets",
                                 style = EInkTypography.Caption
                             )
                         }
                     }
                 } else {
                     for (widget in pageWidgets) {
-                        val xOffset = (cellWidth + gap) * widget.col
-                        val yOffset = (cellHeight + gap) * widget.row
-                        val wWidth = cellWidth * widget.colSpan + gap * (widget.colSpan - 1)
-                        val wHeight = cellHeight * widget.rowSpan + gap * (widget.rowSpan - 1)
-                        val dataState = widgetDataMap[widget.id] ?: WidgetDataState()
+                        androidx.compose.runtime.key(widget.id) {
+                            val xOffset = (cellWidth + gap) * widget.col
+                            val yOffset = (cellHeight + gap) * widget.row
+                            val wWidth = cellWidth * widget.colSpan + gap * (widget.colSpan - 1)
+                            val wHeight = cellHeight * widget.rowSpan + gap * (widget.rowSpan - 1)
+                            val dataState = widgetDataMap[widget.id] ?: WidgetDataState()
 
-                        EInkCard(
-                            modifier = Modifier
-                                .offset(x = xOffset, y = yOffset)
-                                .size(width = wWidth, height = wHeight),
-                            onClick = { onWidgetTap(widget, dataState) },
-                            onLongClick = { onWidgetLongPress(widget) }
-                        ) {
-                            when (widget.type) {
-                                WidgetType.CALENDAR -> CalendarWidget()
-                                WidgetType.CLOCK -> ClockWidget(deviceStatus = deviceStatus)
-                                WidgetType.PROGRESS_CARD -> ProgressBookWidget(
-                                    widget = widget,
-                                    dataState = dataState
-                                )
-                                WidgetType.MONTH_PROGRESS -> MonthProgressWidget(dataState = dataState)
-                                WidgetType.MOON_PHASE -> MoonPhaseWidget(dataState = dataState)
-                                WidgetType.JSON_CARD -> JsonSduiWidget(
-                                    widget = widget,
-                                    dataState = dataState
-                                )
-                                WidgetType.APP_SHORTCUT -> AppShortcutWidget(
-                                    title = widget.title,
-                                    packageName = widget.shortcutPackage
-                                )
-                                WidgetType.ANDROID_WIDGET -> {
-                                    if (hostManager != null) {
-                                        AndroidWidgetContainer(
+                            EInkCard(
+                                modifier = Modifier
+                                    .offset(x = xOffset, y = yOffset)
+                                    .size(width = wWidth, height = wHeight),
+                                onClick = { onWidgetTap(widget, dataState) },
+                                onLongClick = { onWidgetLongPress(widget) }
+                            ) {
+                                when (widget.type) {
+                                    WidgetType.CALENDAR -> CalendarWidget()
+                                    WidgetType.CLOCK -> ClockWidget(deviceStatus = deviceStatus)
+                                    WidgetType.WEATHER -> WeatherWidget(
+                                        widget = widget,
+                                        weatherData = weatherDataMap[widget.id]
+                                    )
+                                    WidgetType.PHOTO -> PhotoWidget(widget = widget)
+                                    WidgetType.HABIT_TRACKER -> HabitTrackerWidget(
+                                        widget = widget,
+                                        onSetTodayStatus = { status -> onHabitStatusChange(widget, status) }
+                                    )
+                                    WidgetType.QUICK_TILE -> {
+                                        val tileType = widget.quickTileConfig?.tileType ?: QuickTileType.WIFI
+                                        val st = quickTileStatusMap[tileType] ?: QuickTileStatus()
+                                        QuickTileWidget(
                                             widget = widget,
-                                            hostManager = hostManager,
-                                            onLongPress = { onWidgetLongPress(widget) }
+                                            status = st,
+                                            showLabel = showAppLabels
                                         )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier.fillMaxSize().padding(8.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            EInkText(
-                                                text = widget.title.ifBlank { "Android Widget" },
-                                                style = EInkTypography.Caption
+                                    }
+                                    WidgetType.READING_STREAK -> ReadingStreakWidget(
+                                        widget = widget,
+                                        dataState = dataState
+                                    )
+                                    WidgetType.MONTH_PROGRESS -> MonthProgressWidget(dataState = dataState)
+                                    WidgetType.MOON_PHASE -> MoonPhaseWidget(dataState = dataState)
+                                    WidgetType.JSON_CARD -> JsonSduiWidget(
+                                        widget = widget,
+                                        dataState = dataState
+                                    )
+                                    WidgetType.APP_SHORTCUT -> AppShortcutWidget(
+                                        title = widget.title,
+                                        packageName = widget.shortcutPackage,
+                                        appIcon = appIconLoader?.invoke(widget.shortcutPackage),
+                                        showLabel = showAppLabels,
+                                        monochromeTint = monochromeBlackIcons
+                                    )
+                                    WidgetType.ANDROID_WIDGET -> {
+                                        if (hostManager != null) {
+                                            AndroidWidgetContainer(
+                                                widget = widget,
+                                                hostManager = hostManager,
+                                                onLongPress = { onWidgetLongPress(widget) }
                                             )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier.fillMaxSize().padding(8.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                EInkText(
+                                                    text = widget.title.ifBlank { "Android Widget" },
+                                                    style = EInkTypography.Caption
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -287,51 +409,68 @@ private fun EInkStatusBar(
 private fun PageIndicatorControls(
     currentPage: Int,
     pageCount: Int,
+    style: PageIndicatorStyle,
     onPageChange: (Int) -> Unit
 ) {
-    val prevInteraction = remember { MutableInteractionSource() }
-    val nextInteraction = remember { MutableInteractionSource() }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .border(1.dp, EInkColors.Black, EInkShapes.SmallBoxCorner)
-                .clickable(
-                    enabled = currentPage > 0,
-                    interactionSource = prevInteraction,
-                    indication = null
-                ) { onPageChange((currentPage - 1).coerceAtLeast(0)) }
-                .padding(horizontal = 6.dp, vertical = 2.dp)
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
+    if (style == PageIndicatorStyle.DOTS) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            EInkText(
-                text = "◀",
-                style = EInkTypography.Caption.copy(
-                    color = if (currentPage > 0) EInkColors.Black else EInkColors.MidGray
+            for (p in 0 until pageCount) {
+                val active = p == currentPage
+                val dotInteraction = remember(p) { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(if (active) 9.dp else 8.dp)
+                        .clip(CircleShape)
+                        .background(if (active) EInkColors.Black else EInkColors.White)
+                        .border(1.2.dp, EInkColors.Black, CircleShape)
+                        .clickable(
+                            interactionSource = dotInteraction,
+                            indication = null
+                        ) { onPageChange(p) }
                 )
-            )
+            }
         }
-        EInkText(
-            text = "${currentPage + 1}/$pageCount",
-            style = EInkTypography.Caption.copy(fontSize = 12.sp, color = EInkColors.Black)
-        )
-        Box(
-            modifier = Modifier
-                .border(1.dp, EInkColors.Black, EInkShapes.SmallBoxCorner)
-                .clickable(
-                    enabled = currentPage < pageCount - 1,
-                    interactionSource = nextInteraction,
-                    indication = null
-                ) { onPageChange((currentPage + 1).coerceAtMost(pageCount - 1)) }
-                .padding(horizontal = 6.dp, vertical = 2.dp)
+    } else {
+        val prevInteraction = remember { MutableInteractionSource() }
+        val nextInteraction = remember { MutableInteractionSource() }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .border(1.dp, EInkColors.Black, smallShape)
+                    .clickable(
+                        enabled = currentPage > 0,
+                        interactionSource = prevInteraction,
+                        indication = null
+                    ) { onPageChange((currentPage - 1).coerceAtLeast(0)) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                ChevronLeftIcon(size = 11.dp, enabled = currentPage > 0)
+            }
             EInkText(
-                text = "▶",
-                style = EInkTypography.Caption.copy(
-                    color = if (currentPage < pageCount - 1) EInkColors.Black else EInkColors.MidGray
-                )
+                text = "${currentPage + 1}/$pageCount",
+                style = EInkTypography.Caption.copy(fontSize = 12.sp, color = EInkColors.Black)
             )
+            Box(
+                modifier = Modifier
+                    .border(1.dp, EInkColors.Black, smallShape)
+                    .clickable(
+                        enabled = currentPage < pageCount - 1,
+                        interactionSource = nextInteraction,
+                        indication = null
+                    ) { onPageChange((currentPage + 1).coerceAtMost(pageCount - 1)) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                ChevronRightIcon(size = 11.dp, enabled = currentPage < pageCount - 1)
+            }
         }
     }
 }

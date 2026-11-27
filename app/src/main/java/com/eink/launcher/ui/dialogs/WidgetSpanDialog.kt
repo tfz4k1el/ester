@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,8 +35,8 @@ import com.eink.launcher.ui.components.EInkDivider
 import com.eink.launcher.ui.components.EInkStepper
 import com.eink.launcher.ui.components.EInkText
 import com.eink.launcher.ui.theme.EInkColors
-import com.eink.launcher.ui.theme.EInkShapes
 import com.eink.launcher.ui.theme.EInkTypography
+import com.eink.launcher.ui.theme.LocalEInkShapes
 
 @Composable
 fun WidgetSpanDialog(
@@ -43,9 +44,10 @@ fun WidgetSpanDialog(
     allWidgets: List<WidgetItem>,
     grid: GridConfig,
     hasAndroidConfigure: Boolean,
+    isAddingNew: Boolean = false,
     onDismiss: () -> Unit,
     onApplyPlacement: (WidgetItem) -> Unit,
-    onEditJson: (WidgetItem) -> Unit,
+    onOpenWidgetSettings: (WidgetItem) -> Unit,
     onConfigureAndroidWidget: (WidgetItem) -> Unit,
     onRefreshWidget: (WidgetItem) -> Unit,
     onRemoveWidget: (WidgetItem) -> Unit
@@ -66,15 +68,26 @@ fun WidgetSpanDialog(
     val placementCheck = GridSolver.tryFitOrShift(candidate, allWidgets, grid.columns, grid.rows)
     val effectiveCandidate = (placementCheck as? PlacementResult.Valid)?.item ?: candidate
 
-    val supportsJson = widget.type in setOf(
+    val hasWidgetSettings = widget.type in setOf(
+        WidgetType.WEATHER,
+        WidgetType.PHOTO,
+        WidgetType.HABIT_TRACKER,
+        WidgetType.QUICK_TILE,
+        WidgetType.READING_STREAK,
         WidgetType.JSON_CARD,
-        WidgetType.PROGRESS_CARD,
         WidgetType.MONTH_PROGRESS,
         WidgetType.MOON_PHASE
     )
 
+    val settingsLabel = when (widget.type) {
+        WidgetType.JSON_CARD, WidgetType.MONTH_PROGRESS, WidgetType.MOON_PHASE -> "Link Data File"
+        else -> "Widget Settings"
+    }
+
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
+
     EInkDialogFrame(
-        title = widget.title.ifBlank { widget.type.displayName },
+        title = if (isAddingNew) "Place ${widget.type.displayName}" else widget.title.ifBlank { widget.type.displayName },
         onDismiss = onDismiss
     ) {
         Column(
@@ -83,7 +96,6 @@ fun WidgetSpanDialog(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Visual mini occupancy grid for the target page
             GridOccupancyPreview(
                 grid = grid,
                 page = page,
@@ -92,7 +104,6 @@ fun WidgetSpanDialog(
                 otherWidgets = allWidgets.filter { it.id != widget.id && it.page == page }
             )
 
-            // Span dials (replaces dragging!)
             EInkStepper(
                 label = "Columns (Width)",
                 value = colSpan,
@@ -120,7 +131,6 @@ fun WidgetSpanDialog(
 
             EInkDivider()
 
-            // Position & Page steppers
             EInkStepper(
                 label = "Start Column",
                 value = col + 1,
@@ -149,7 +159,7 @@ fun WidgetSpanDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, EInkColors.Black, EInkShapes.SmallBoxCorner)
+                        .border(1.dp, EInkColors.Black, smallShape)
                         .padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -187,7 +197,7 @@ fun WidgetSpanDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 EInkButton(
-                    label = "Apply ${colSpan}×${rowSpan}",
+                    label = if (isAddingNew) "Add ${colSpan}×${rowSpan}" else "Apply ${colSpan}×${rowSpan}",
                     filled = true,
                     enabled = placementCheck is PlacementResult.Valid,
                     onClick = {
@@ -197,10 +207,12 @@ fun WidgetSpanDialog(
                     },
                     modifier = Modifier.weight(1f)
                 )
-                EInkButton(
-                    label = "Refresh",
-                    onClick = { onRefreshWidget(widget) }
-                )
+                if (!isAddingNew) {
+                    EInkButton(
+                        label = "Refresh",
+                        onClick = { onRefreshWidget(widget) }
+                    )
+                }
             }
 
             EInkDivider()
@@ -209,22 +221,22 @@ fun WidgetSpanDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (supportsJson) {
+                if (hasWidgetSettings) {
                     EInkButton(
-                        label = "Edit JSON / Data",
-                        onClick = { onEditJson(widget) },
+                        label = settingsLabel,
+                        onClick = { onOpenWidgetSettings(effectiveCandidate) },
                         modifier = Modifier.weight(1f)
                     )
                 }
                 if (hasAndroidConfigure) {
                     EInkButton(
                         label = "Configure",
-                        onClick = { onConfigureAndroidWidget(widget) },
+                        onClick = { onConfigureAndroidWidget(effectiveCandidate) },
                         modifier = Modifier.weight(1f)
                     )
                 }
                 EInkButton(
-                    label = "Remove",
+                    label = if (isAddingNew) "Cancel" else "Remove",
                     onClick = { onRemoveWidget(widget) }
                 )
             }
@@ -240,10 +252,11 @@ private fun GridOccupancyPreview(
     isValid: Boolean,
     otherWidgets: List<WidgetItem>
 ) {
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, EInkColors.Black, EInkShapes.SmallBoxCorner)
+            .border(1.dp, EInkColors.Black, smallShape)
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -279,11 +292,12 @@ private fun GridOccupancyPreview(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(16.dp)
-                                .background(cellBg, EInkShapes.SmallBoxCorner)
+                                .clip(smallShape)
+                                .background(cellBg)
                                 .border(
                                     width = if (occupiedByOther || inCandidate) 1.dp else 0.7.dp,
                                     color = if (occupiedByOther || inCandidate) EInkColors.Black else EInkColors.MidGray,
-                                    shape = EInkShapes.SmallBoxCorner
+                                    shape = smallShape
                                 ),
                             contentAlignment = Alignment.Center
                         ) {

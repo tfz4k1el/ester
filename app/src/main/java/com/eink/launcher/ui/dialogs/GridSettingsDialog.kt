@@ -21,62 +21,129 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eink.launcher.model.GridConfig
+import com.eink.launcher.model.WallpaperConfig
+import com.eink.launcher.model.WallpaperScaleMode
 import com.eink.launcher.ui.components.EInkButton
 import com.eink.launcher.ui.components.EInkDialogFrame
 import com.eink.launcher.ui.components.EInkDivider
 import com.eink.launcher.ui.components.EInkStepper
 import com.eink.launcher.ui.components.EInkText
 import com.eink.launcher.ui.theme.EInkColors
-import com.eink.launcher.ui.theme.EInkShapes
 import com.eink.launcher.ui.theme.EInkTypography
+import com.eink.launcher.ui.theme.LocalEInkShapes
+import java.io.File
+import kotlin.math.roundToInt
 
 @Composable
 fun GridSettingsDialog(
     grid: GridConfig,
-    exportedLayoutJson: String,
+    wallpaper: WallpaperConfig,
     onDismiss: () -> Unit,
-    onSaveGrid: (GridConfig) -> Unit,
-    onImportLayoutJson: (String) -> String?,
+    onPickWallpaper: () -> Unit,
+    onClearWallpaper: () -> Unit,
+    onSave: (GridConfig, WallpaperConfig) -> Unit,
     onResetDefaults: () -> Unit
 ) {
     var cols by remember(grid) { mutableIntStateOf(grid.columns) }
     var rows by remember(grid) { mutableIntStateOf(grid.rows) }
     var pages by remember(grid) { mutableIntStateOf(grid.pageCount) }
-    var headerTitle by remember(grid) { mutableStateOf(grid.pageHeaderTitle) }
     var showStatusBar by remember(grid) { mutableStateOf(grid.showCustomStatusBar) }
     var refreshFlash by remember(grid) { mutableStateOf(grid.fullRefreshFlash) }
-    var showLayoutJson by remember { mutableStateOf(false) }
-    var layoutJsonText by remember(exportedLayoutJson) { mutableStateOf(exportedLayoutJson) }
-    var importError by remember { mutableStateOf<String?>(null) }
+
+    var scaleMode by remember(wallpaper) { mutableStateOf(wallpaper.scaleMode) }
+    var grayscale by remember(wallpaper) { mutableStateOf(wallpaper.grayscale) }
+    var dimPercent by remember(wallpaper) {
+        mutableIntStateOf(((wallpaper.dimAlpha * 100f).roundToInt() / 20) * 20)
+    }
+
+    val hasWallpaper = wallpaper.imagePath.isNotBlank() && File(wallpaper.imagePath).exists()
 
     EInkDialogFrame(
-        title = "Grid & Display Settings",
+        title = "Wallpaper & Grid",
         onDismiss = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 540.dp)
+                .heightIn(max = 560.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Wallpaper Section
+            EInkText(
+                text = "Wallpaper",
+                style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EInkButton(
+                    label = if (hasWallpaper) "Change Image" else "Pick Image",
+                    onClick = onPickWallpaper,
+                    modifier = Modifier.weight(1f)
+                )
+                if (hasWallpaper) {
+                    EInkButton(
+                        label = "Clear",
+                        onClick = onClearWallpaper
+                    )
+                }
+            }
+            if (hasWallpaper) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ChoiceChip(
+                        label = "Fill Screen",
+                        selected = scaleMode == WallpaperScaleMode.CROP,
+                        onClick = { scaleMode = WallpaperScaleMode.CROP },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ChoiceChip(
+                        label = "Fit Image",
+                        selected = scaleMode == WallpaperScaleMode.FIT,
+                        onClick = { scaleMode = WallpaperScaleMode.FIT },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                ToggleRow(
+                    label = "E-Ink Grayscale Wallpaper",
+                    checked = grayscale,
+                    onToggle = { grayscale = !grayscale }
+                )
+                EInkStepper(
+                    label = "White Wash (Readability)",
+                    value = dimPercent.coerceIn(0, 80),
+                    minValue = 0,
+                    maxValue = 80,
+                    step = 20,
+                    onValueChange = { dimPercent = it },
+                    suffix = "%"
+                )
+            } else {
+                EInkText(
+                    text = "Current: Plain E-Ink White",
+                    style = EInkTypography.Caption
+                )
+            }
+
+            EInkDivider()
+
+            // Grid Section
+            EInkText(
+                text = "Desktop Grid",
+                style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold)
+            )
             EInkStepper("Grid Columns", cols, 2, 8, { cols = it })
             EInkStepper("Grid Rows", rows, 2, 10, { rows = it })
             EInkStepper("Desktop Pages", pages, 1, 6, { pages = it })
-
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                EInkText("Header Title", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Medium))
-                EInkTextInput(
-                    value = headerTitle,
-                    onValueChange = { headerTitle = it },
-                    placeholder = "Desktop",
-                    singleLine = true
-                )
-            }
 
             ToggleRow(
                 label = "Custom E-Ink Status Bar (Time & Battery)",
@@ -94,76 +161,47 @@ fun GridSettingsDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 EInkButton(
-                    label = "Apply Grid",
+                    label = "Apply",
                     filled = true,
                     onClick = {
-                        onSaveGrid(
+                        onSave(
                             grid.copy(
                                 columns = cols,
                                 rows = rows,
                                 pageCount = pages,
-                                pageHeaderTitle = headerTitle.ifBlank { "Desktop" },
                                 showCustomStatusBar = showStatusBar,
                                 fullRefreshFlash = refreshFlash
+                            ),
+                            wallpaper.copy(
+                                scaleMode = scaleMode,
+                                grayscale = grayscale,
+                                dimAlpha = (dimPercent / 100f).coerceIn(0f, 0.8f)
                             )
                         )
                     },
                     modifier = Modifier.weight(1f)
                 )
                 EInkButton(
-                    label = if (showLayoutJson) "Hide JSON" else "Layout JSON",
-                    onClick = { showLayoutJson = !showLayoutJson }
+                    label = "Reset Layout",
+                    onClick = onResetDefaults
                 )
-            }
-
-            if (showLayoutJson) {
-                EInkDivider()
-                EInkText(
-                    text = "Full Layout JSON (Export / Edit / Import)",
-                    style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold)
-                )
-                EInkTextInput(
-                    value = layoutJsonText,
-                    onValueChange = { layoutJsonText = it },
-                    placeholder = "",
-                    singleLine = false,
-                    modifier = Modifier.heightIn(min = 120.dp, max = 200.dp)
-                )
-                if (importError != null) {
-                    EInkText(text = importError!!, style = EInkTypography.Caption)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    EInkButton(
-                        label = "Import JSON",
-                        onClick = {
-                            importError = onImportLayoutJson(layoutJsonText)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    EInkButton(
-                        label = "Reset Default",
-                        onClick = onResetDefaults
-                    )
-                }
             }
         }
     }
 }
 
 @Composable
-private fun ToggleRow(
+fun ToggleRow(
     label: String,
     checked: Boolean,
     onToggle: () -> Unit
 ) {
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
     val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, EInkColors.Black, EInkShapes.SmallBoxCorner)
+            .border(1.dp, EInkColors.Black, smallShape)
             .clickable(interactionSource = interaction, indication = null, onClick = onToggle)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -172,11 +210,9 @@ private fun ToggleRow(
         EInkText(text = label, style = EInkTypography.Body, modifier = Modifier.weight(1f))
         Box(
             modifier = Modifier
-                .background(
-                    if (checked) EInkColors.Black else EInkColors.White,
-                    EInkShapes.SmallBoxCorner
-                )
-                .border(1.dp, EInkColors.Black, EInkShapes.SmallBoxCorner)
+                .clip(smallShape)
+                .background(if (checked) EInkColors.Black else EInkColors.White)
+                .border(1.dp, EInkColors.Black, smallShape)
                 .padding(horizontal = 8.dp, vertical = 3.dp)
         ) {
             EInkText(

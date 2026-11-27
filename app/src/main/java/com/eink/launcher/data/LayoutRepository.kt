@@ -3,7 +3,9 @@ package com.eink.launcher.data
 import android.content.Context
 import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.GridConfig
+import com.eink.launcher.model.HabitConfig
 import com.eink.launcher.model.PersistedLauncherData
+import com.eink.launcher.model.ReadingStreakConfig
 import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
 import kotlinx.serialization.encodeToString
@@ -55,7 +57,7 @@ class LayoutRepository(private val context: Context) {
     companion object {
         fun defaultData(): PersistedLauncherData {
             return PersistedLauncherData(
-                schemaVersion = 1,
+                schemaVersion = 3,
                 grid = GridConfig(
                     columns = 4,
                     rows = 5,
@@ -86,26 +88,31 @@ class LayoutRepository(private val context: Context) {
                         title = "Clock"
                     ),
                     WidgetItem(
-                        id = "default_reading",
+                        id = "default_reading_analytics",
                         page = 0,
                         col = 0,
                         row = 2,
                         colSpan = 4,
                         rowSpan = 1,
-                        type = WidgetType.PROGRESS_CARD,
-                        title = "Reading Progress",
+                        type = WidgetType.READING_STREAK,
+                        title = "Reading Analytics",
+                        readingStreakConfig = ReadingStreakConfig(
+                            dailyGoal = 45,
+                            goalUnit = "min"
+                        ),
                         dataSourceType = DataSourceType.INLINE_JSON,
-                        inlineJson = WidgetJsonTemplates.BOOK_PROGRESS_SAMPLE
+                        inlineJson = WidgetJsonTemplates.READING_ANALYTICS_SAMPLE
                     ),
                     WidgetItem(
-                        id = "default_month_progress",
+                        id = "default_habit_tracker",
                         page = 0,
                         col = 0,
                         row = 3,
                         colSpan = 2,
                         rowSpan = 2,
-                        type = WidgetType.MONTH_PROGRESS,
-                        title = "Month Progress"
+                        type = WidgetType.HABIT_TRACKER,
+                        title = "Habit Tracker",
+                        habitConfig = HabitConfig(habitName = "Daily Reading", targetDays = 28)
                     ),
                     WidgetItem(
                         id = "default_moon",

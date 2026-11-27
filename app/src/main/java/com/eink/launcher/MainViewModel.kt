@@ -3,23 +3,43 @@ package com.eink.launcher
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Typeface
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.eink.launcher.data.AppIconManager
 import com.eink.launcher.data.AppRepository
+import com.eink.launcher.data.GeoCityResult
 import com.eink.launcher.data.InstalledWidgetProvider
 import com.eink.launcher.data.JsonWidgetEngine
 import com.eink.launcher.data.LayoutRepository
+import com.eink.launcher.data.QuickTileHelper
+import com.eink.launcher.data.WeatherRepository
 import com.eink.launcher.data.WidgetHostManager
 import com.eink.launcher.data.WidgetJsonTemplates
 import com.eink.launcher.data.WidgetPushBus
 import com.eink.launcher.domain.GridSolver
 import com.eink.launcher.domain.PlacementResult
+import com.eink.launcher.model.AppDrawerViewMode
 import com.eink.launcher.model.AppEntry
+import com.eink.launcher.model.CustomFontEntry
 import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.DeviceStatus
 import com.eink.launcher.model.GridConfig
+import com.eink.launcher.model.HabitConfig
+import com.eink.launcher.model.HabitStatus
+import com.eink.launcher.model.IconPackInfo
+import com.eink.launcher.model.LauncherThemeSettings
+import com.eink.launcher.model.PageIndicatorStyle
 import com.eink.launcher.model.PersistedLauncherData
+import com.eink.launcher.model.PhotoConfig
+import com.eink.launcher.model.QuickTileConfig
+import com.eink.launcher.model.QuickTileStatus
+import com.eink.launcher.model.QuickTileType
+import com.eink.launcher.model.ReadingStreakConfig
+import com.eink.launcher.model.WallpaperConfig
+import com.eink.launcher.model.WeatherConfig
+import com.eink.launcher.model.WeatherData
 import com.eink.launcher.model.WidgetDataState
 import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
@@ -29,11 +49,23 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
+import java.time.LocalDate
 import java.util.UUID
 
 sealed class PendingAndroidBind {
-    data class BindNeeded(val appWidgetId: Int, val provider: InstalledWidgetProvider, val page: Int, val col: Int, val row: Int) : PendingAndroidBind()
-    data class ConfigureNeeded(val widget: WidgetItem, val configureComponent: ComponentName) : PendingAndroidBind()
+    data class BindNeeded(
+        val appWidgetId: Int,
+        val provider: InstalledWidgetProvider,
+        val page: Int,
+        val col: Int,
+        val row: Int
+    ) : PendingAndroidBind()
+
+    data class ConfigureNeeded(
+        val widget: WidgetItem,
+        val configureComponent: ComponentName
+    ) : PendingAndroidBind()
 }
 
 data class LauncherUiState(
@@ -42,7 +74,11 @@ data class LauncherUiState(
     val deviceStatus: DeviceStatus = DeviceStatus(),
     val apps: List<AppEntry> = emptyList(),
     val androidProviders: List<InstalledWidgetProvider> = emptyList(),
+    val iconPacks: List<IconPackInfo> = emptyList(),
+    val isDefaultHome: Boolean = false,
     val widgetDataMap: Map<String, WidgetDataState> = emptyMap(),
+    val weatherDataMap: Map<String, WeatherData> = emptyMap(),
+    val quickTileStatusMap: Map<QuickTileType, QuickTileStatus> = emptyMap(),
     val flashOverlay: Boolean = false,
     val statusMessage: String? = null
 )
@@ -53,6 +89,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val jsonEngine = JsonWidgetEngine(application)
     val appRepo = AppRepository(application)
     val hostManager = WidgetHostManager(application)
+    val iconManager = AppIconManager(application)
+    val weatherRepo = WeatherRepository(application)
 
     private val _uiState = MutableStateFlow(LauncherUiState(layout = layoutRepo.load()))
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
@@ -60,9 +98,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingBind = MutableStateFlow<PendingAndroidBind?>(null)
     val pendingBind: StateFlow<PendingAndroidBind?> = _pendingBind.asStateFlow()
 
+    private val _pendingNewPlacement = MutableStateFlow<WidgetItem?>(null)
+    val pendingNewPlacement: StateFlow<WidgetItem?> = _pendingNewPlacement.asStateFlow()
+
     init {
         refreshStatus()
         reloadAppsAndProviders()
+        loadCachedWeather()
         refreshAllWidgetData()
         viewModelScope.launch {
             WidgetPushBus.updates.collect { widgetId ->
@@ -79,14 +121,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun stopWidgetHost() = hostManager.stopListening()
 
     fun refreshStatus() {
-        _uiState.update { it.copy(deviceStatus = appRepo.readDeviceStatus()) }
+        val status = appRepo.readDeviceStatus()
+        val tileStatuses = QuickTileHelper.readAllStatuses(getApplication())
+        val isHome = appRepo.isDefaultLauncher()
+        _uiState.update {
+            it.copy(
+                deviceStatus = status,
+                quickTileStatusMap = tileStatuses,
+                isDefaultHome = isHome
+            )
+        }
     }
 
     fun reloadAppsAndProviders() {
         val grid = _uiState.value.layout.grid
         val apps = appRepo.loadLaunchableApps()
         val providers = hostManager.getInstalledProviders(grid.columns, grid.rows)
-        _uiState.update { it.copy(apps = apps, androidProviders = providers) }
+        val packs = iconManager.getInstalledIconPacks()
+        _uiState.update {
+            it.copy(
+                apps = apps,
+                androidProviders = providers,
+                iconPacks = packs,
+                isDefaultHome = appRepo.isDefaultLauncher()
+            )
+        }
+    }
+
+    private fun loadCachedWeather() {
+        val weatherWidgets = _uiState.value.layout.widgets.filter { it.type == WidgetType.WEATHER }
+        val cachedMap = mutableMapOf<String, WeatherData>()
+        for (w in weatherWidgets) {
+            weatherRepo.loadCached(w.id)?.let { cachedMap[w.id] = it }
+        }
+        if (cachedMap.isNotEmpty()) {
+            _uiState.update { it.copy(weatherDataMap = it.weatherDataMap + cachedMap) }
+        }
     }
 
     fun refreshAllWidgetData(triggerFlash: Boolean = false) {
@@ -105,6 +175,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             _uiState.update { it.copy(widgetDataMap = newMap) }
+
+            for (w in widgets) {
+                if (w.type == WidgetType.WEATHER) {
+                    val cfg = w.weatherConfig ?: WeatherConfig()
+                    val weather = weatherRepo.fetchWeather(w.id, cfg)
+                    _uiState.update { it.copy(weatherDataMap = it.weatherDataMap + (w.id to weather)) }
+                }
+            }
         }
     }
 
@@ -113,6 +191,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (widget.dataSourceType != DataSourceType.NONE) {
                 val data = jsonEngine.loadWidgetData(widget)
                 _uiState.update { it.copy(widgetDataMap = it.widgetDataMap + (widget.id to data)) }
+            }
+            if (widget.type == WidgetType.WEATHER) {
+                val weather = weatherRepo.fetchWeather(widget.id, widget.weatherConfig ?: WeatherConfig())
+                _uiState.update { it.copy(weatherDataMap = it.weatherDataMap + (widget.id to weather)) }
+            }
+            if (widget.type == WidgetType.QUICK_TILE) {
+                refreshStatus()
             }
         }
     }
@@ -123,8 +208,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun flipPage(delta: Int) {
-        val current = _uiState.value.currentPage
-        setPage(current + delta)
+        setPage(_uiState.value.currentPage + delta)
+    }
+
+    fun toggleDrawerViewMode() {
+        val current = _uiState.value.layout
+        val next = if (current.drawerViewMode == AppDrawerViewMode.LIST) {
+            AppDrawerViewMode.GRID
+        } else {
+            AppDrawerViewMode.LIST
+        }
+        saveLayout(current.copy(drawerViewMode = next))
     }
 
     fun updateWidgetPlacement(updated: WidgetItem) {
@@ -136,18 +230,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             currentLayout.grid.rows
         )) {
             is PlacementResult.Valid -> {
-                val newWidgets = currentLayout.widgets.map { if (it.id == updated.id) res.item else it }
+                val exists = currentLayout.widgets.any { it.id == res.item.id }
+                val newWidgets = if (exists) {
+                    currentLayout.widgets.map { if (it.id == res.item.id) res.item else it }
+                } else {
+                    currentLayout.widgets + res.item
+                }
                 saveLayout(currentLayout.copy(widgets = newWidgets))
                 setPage(res.item.page)
+                refreshSingleWidget(res.item)
             }
-            is PlacementResult.Invalid -> {
-                showMessage(res.reason)
-            }
+            is PlacementResult.Invalid -> showMessage(res.reason)
         }
     }
 
-    fun updateWidgetDataConfig(updated: WidgetItem) {
+    fun updateWidgetConfig(updated: WidgetItem) {
+        if (_pendingNewPlacement.value?.id == updated.id) {
+            _pendingNewPlacement.value = updated
+            return
+        }
         val currentLayout = _uiState.value.layout
+        if (currentLayout.widgets.none { it.id == updated.id }) return
         val newWidgets = currentLayout.widgets.map { if (it.id == updated.id) updated else it }
         saveLayout(currentLayout.copy(widgets = newWidgets))
         refreshSingleWidget(updated)
@@ -162,10 +265,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         saveLayout(currentLayout.copy(widgets = newWidgets))
     }
 
-    fun addBuiltInWidget(type: WidgetType) {
+    fun prepareDraftBuiltInWidget(type: WidgetType): WidgetItem? {
         val layout = _uiState.value.layout
         val spanC = type.defaultColSpan.coerceAtMost(layout.grid.columns)
         val spanR = type.defaultRowSpan.coerceAtMost(layout.grid.rows)
+        var effectiveSpanC = spanC
+        var effectiveSpanR = spanR
         val slot = GridSolver.findFreeSlotAcrossPages(
             colSpan = spanC,
             rowSpan = spanR,
@@ -174,42 +279,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             allWidgets = layout.widgets,
             gridCols = layout.grid.columns,
             gridRows = layout.grid.rows
-        ) ?: GridSolver.findFreeSlotAcrossPages(
-            colSpan = 1,
-            rowSpan = 1,
-            preferredPage = _uiState.value.currentPage,
-            pageCount = layout.grid.pageCount,
-            allWidgets = layout.widgets,
-            gridCols = layout.grid.columns,
-            gridRows = layout.grid.rows
-        )
-        if (slot == null) {
-            showMessage("No free grid space. Increase pages or remove a widget.")
-            return
+        ) ?: run {
+            effectiveSpanC = 1
+            effectiveSpanR = 1
+            GridSolver.findFreeSlotAcrossPages(
+                colSpan = 1,
+                rowSpan = 1,
+                preferredPage = _uiState.value.currentPage,
+                pageCount = layout.grid.pageCount,
+                allWidgets = layout.widgets,
+                gridCols = layout.grid.columns,
+                gridRows = layout.grid.rows
+            )
         }
+        if (slot == null) {
+            showMessage("No free grid space. Add pages in Wallpaper & grid or remove a widget.")
+            return null
+        }
+
         val (dsType, sampleJson) = when (type) {
             WidgetType.JSON_CARD -> DataSourceType.INLINE_JSON to WidgetJsonTemplates.MINIMAL_CARD_SAMPLE
-            WidgetType.PROGRESS_CARD -> DataSourceType.INLINE_JSON to WidgetJsonTemplates.BOOK_PROGRESS_SAMPLE
+            WidgetType.READING_STREAK -> DataSourceType.INLINE_JSON to WidgetJsonTemplates.READING_ANALYTICS_SAMPLE
             else -> DataSourceType.NONE to ""
         }
-        val item = WidgetItem(
+        val draft = WidgetItem(
             id = "w_${UUID.randomUUID().toString().take(8)}",
             page = slot.first,
             col = slot.second,
             row = slot.third,
-            colSpan = if (GridSolver.findFirstFreeSlot(spanC, spanR, slot.first, layout.widgets, layout.grid.columns, layout.grid.rows) != null) spanC else 1,
-            rowSpan = if (GridSolver.findFirstFreeSlot(spanC, spanR, slot.first, layout.widgets, layout.grid.columns, layout.grid.rows) != null) spanR else 1,
+            colSpan = effectiveSpanC,
+            rowSpan = effectiveSpanR,
             type = type,
             title = type.displayName,
             dataSourceType = dsType,
-            inlineJson = sampleJson
+            inlineJson = sampleJson,
+            weatherConfig = if (type == WidgetType.WEATHER) WeatherConfig() else null,
+            photoConfig = if (type == WidgetType.PHOTO) PhotoConfig() else null,
+            habitConfig = if (type == WidgetType.HABIT_TRACKER) HabitConfig() else null,
+            quickTileConfig = if (type == WidgetType.QUICK_TILE) QuickTileConfig() else null,
+            readingStreakConfig = if (type == WidgetType.READING_STREAK) ReadingStreakConfig() else null
         )
-        saveLayout(layout.copy(widgets = layout.widgets + item))
-        setPage(item.page)
-        refreshSingleWidget(item)
+        _pendingNewPlacement.value = draft
+        return draft
     }
 
-    fun addAppShortcut(app: AppEntry) {
+    fun prepareDraftShortcut(app: AppEntry): WidgetItem? {
         val layout = _uiState.value.layout
         val slot = GridSolver.findFreeSlotAcrossPages(
             colSpan = 1,
@@ -222,9 +336,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         if (slot == null) {
             showMessage("No free grid cell available.")
-            return
+            return null
         }
-        val item = WidgetItem(
+        val draft = WidgetItem(
             id = "app_${UUID.randomUUID().toString().take(8)}",
             page = slot.first,
             col = slot.second,
@@ -235,8 +349,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             title = app.label,
             shortcutPackage = app.packageName
         )
-        saveLayout(layout.copy(widgets = layout.widgets + item))
-        setPage(item.page)
+        _pendingNewPlacement.value = draft
+        return draft
+    }
+
+    fun commitDraftWidget(placed: WidgetItem) {
+        _pendingNewPlacement.value = null
+        updateWidgetPlacement(placed)
+        if (placed.type == WidgetType.ANDROID_WIDGET && placed.appWidgetId >= 0) {
+            val configureCmp = hostManager.getProviderInfo(placed.appWidgetId)?.configure
+            if (configureCmp != null) {
+                _pendingBind.value = PendingAndroidBind.ConfigureNeeded(placed, configureCmp)
+            }
+        }
+    }
+
+    fun cancelDraftWidget() {
+        val draft = _pendingNewPlacement.value
+        _pendingNewPlacement.value = null
+        if (draft != null && draft.type == WidgetType.ANDROID_WIDGET && draft.appWidgetId >= 0) {
+            hostManager.deleteId(draft.appWidgetId)
+        }
     }
 
     fun startAddAndroidWidget(provider: InstalledWidgetProvider) {
@@ -267,7 +400,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val appWidgetId = hostManager.allocateId()
         val bound = hostManager.tryBind(appWidgetId, provider.providerInfo.provider)
         if (bound) {
-            finalizeBoundAndroidWidget(appWidgetId, provider, slot.first, slot.second, slot.third)
+            prepareBoundAndroidDraft(appWidgetId, provider, slot.first, slot.second, slot.third)
         } else {
             _pendingBind.value = PendingAndroidBind.BindNeeded(
                 appWidgetId = appWidgetId,
@@ -284,13 +417,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _pendingBind.value = null
         if (!granted) {
             hostManager.deleteId(pending.appWidgetId)
-            showMessage("Widget bind permission declined.")
+            showMessage("Widget permission declined.")
             return
         }
-        finalizeBoundAndroidWidget(pending.appWidgetId, pending.provider, pending.page, pending.col, pending.row)
+        prepareBoundAndroidDraft(pending.appWidgetId, pending.provider, pending.page, pending.col, pending.row)
     }
 
-    private fun finalizeBoundAndroidWidget(
+    private fun prepareBoundAndroidDraft(
         appWidgetId: Int,
         provider: InstalledWidgetProvider,
         page: Int,
@@ -301,7 +434,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val spanC = provider.minColsEstimate.coerceIn(1, layout.grid.columns)
         val spanR = provider.minRowsEstimate.coerceIn(1, layout.grid.rows)
         val canFit = GridSolver.findFirstFreeSlot(spanC, spanR, page, layout.widgets, layout.grid.columns, layout.grid.rows) != null
-        val item = WidgetItem(
+        val draft = WidgetItem(
             id = "aw_${appWidgetId}_${UUID.randomUUID().toString().take(4)}",
             page = page,
             col = col,
@@ -313,28 +446,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             appWidgetId = appWidgetId,
             androidProviderComponent = provider.providerInfo.provider.flattenToString()
         )
-        saveLayout(layout.copy(widgets = layout.widgets + item))
-        setPage(item.page)
-
-        val configureCmp = provider.providerInfo.configure
-        if (configureCmp != null) {
-            _pendingBind.value = PendingAndroidBind.ConfigureNeeded(item, configureCmp)
-        }
+        _pendingNewPlacement.value = draft
     }
 
-    fun onAndroidConfigureFinished(ok: Boolean) {
-        val pending = _pendingBind.value as? PendingAndroidBind.ConfigureNeeded ?: return
+    fun onAndroidConfigureFinished() {
         _pendingBind.value = null
-        if (!ok) {
-            // Keep widget if user just backed out or delete? Keep it gently or user can remove via long press
-        }
     }
 
     fun clearPendingBind() {
         _pendingBind.value = null
     }
 
-    fun updateGridConfig(newGrid: GridConfig) {
+    fun updateGridAndWallpaper(newGrid: GridConfig, newWallpaper: WallpaperConfig) {
         val current = _uiState.value.layout
         val normalizedWidgets = GridSolver.normalizeAllWidgets(
             widgets = current.widgets,
@@ -342,29 +465,141 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             gridRows = newGrid.rows,
             pageCount = newGrid.pageCount
         )
-        val updated = current.copy(grid = newGrid, widgets = normalizedWidgets)
+        val updated = current.copy(grid = newGrid, wallpaper = newWallpaper, widgets = normalizedWidgets)
         saveLayout(updated)
         setPage(_uiState.value.currentPage.coerceIn(0, (newGrid.pageCount - 1).coerceAtLeast(0)))
     }
 
-    fun importLayoutJson(raw: String): String? {
-        val parsed = layoutRepo.importJson(raw)
-        return parsed.fold(
-            onSuccess = { data ->
-                val normalized = data.copy(
-                    widgets = GridSolver.normalizeAllWidgets(
-                        data.widgets,
-                        data.grid.columns,
-                        data.grid.rows,
-                        data.grid.pageCount
-                    )
-                )
-                saveLayout(normalized)
-                refreshAllWidgetData()
-                null
-            },
-            onFailure = { it.message ?: "Invalid layout JSON" }
+    fun updateLauncherSettings(
+        headerTitle: String,
+        indicatorStyle: PageIndicatorStyle,
+        showStatusBar: Boolean,
+        themeSettings: LauncherThemeSettings
+    ) {
+        val current = _uiState.value.layout
+        val updatedGrid = current.grid.copy(
+            pageHeaderTitle = headerTitle.ifBlank { "Desktop" },
+            pageIndicatorStyle = indicatorStyle,
+            showCustomStatusBar = showStatusBar
         )
+        saveLayout(current.copy(grid = updatedGrid, themeSettings = themeSettings))
+    }
+
+    fun addCustomFontFromUri(uri: Uri) {
+        val displayName = appRepo.queryDisplayName(uri)
+        val lower = displayName.lowercase()
+        if (!lower.endsWith(".ttf") && !lower.endsWith(".otf")) {
+            showMessage("Please select a .ttf or .otf font file.")
+            return
+        }
+        val copied = appRepo.copyUriToInternalDir(uri, "custom_fonts", displayName)
+        if (copied == null) {
+            showMessage("Could not import font file.")
+            return
+        }
+        val validTypeface = runCatching { Typeface.createFromFile(copied) }.getOrNull()
+        if (validTypeface == null) {
+            copied.delete()
+            showMessage("Invalid font file.")
+            return
+        }
+        val cleanLabel = displayName.substringBeforeLast('.').ifBlank { displayName }
+        val entry = CustomFontEntry(name = cleanLabel, path = copied.absolutePath)
+        val current = _uiState.value.layout
+        val updatedTheme = current.themeSettings.copy(
+            customFonts = current.themeSettings.customFonts + entry,
+            customFontPath = entry.path,
+            customFontName = entry.name
+        )
+        saveLayout(current.copy(themeSettings = updatedTheme))
+        showMessage("Font added: $cleanLabel")
+    }
+
+    fun removeCustomFont(entry: CustomFontEntry) {
+        runCatching { File(entry.path).delete() }
+        val current = _uiState.value.layout
+        val t = current.themeSettings
+        val remaining = t.customFonts.filterNot { it.path == entry.path }
+        val resetSelection = t.customFontPath == entry.path
+        val updatedTheme = t.copy(
+            customFonts = remaining,
+            customFontPath = if (resetSelection) "" else t.customFontPath,
+            customFontName = if (resetSelection) "System Default" else t.customFontName
+        )
+        saveLayout(current.copy(themeSettings = updatedTheme))
+    }
+
+    fun setWallpaperFromUri(uri: Uri) {
+        val copied = appRepo.copyUriToInternalDir(uri, "wallpapers", "wallpaper.png")
+        if (copied == null) {
+            showMessage("Could not load wallpaper image.")
+            return
+        }
+        val current = _uiState.value.layout
+        val oldPath = current.wallpaper.imagePath
+        if (oldPath.isNotBlank()) runCatching { File(oldPath).delete() }
+        saveLayout(current.copy(wallpaper = current.wallpaper.copy(imagePath = copied.absolutePath)))
+    }
+
+    fun clearWallpaper() {
+        val current = _uiState.value.layout
+        if (current.wallpaper.imagePath.isNotBlank()) {
+            runCatching { File(current.wallpaper.imagePath).delete() }
+        }
+        saveLayout(current.copy(wallpaper = current.wallpaper.copy(imagePath = "")))
+    }
+
+    fun addPhotoToWidget(widgetId: String, uri: Uri): WidgetItem? {
+        val copied = appRepo.copyUriToInternalDir(uri, "widget_photos", "photo.jpg") ?: run {
+            showMessage("Could not load selected image.")
+            return null
+        }
+        val target = findWidgetOrDraft(widgetId) ?: return null
+        val cfg = target.photoConfig ?: PhotoConfig()
+        val updated = target.copy(photoConfig = cfg.copy(imagePaths = cfg.imagePaths + copied.absolutePath))
+        updateWidgetConfig(updated)
+        return updated
+    }
+
+    fun linkStorageFileToWidget(widgetId: String, uri: Uri): WidgetItem? {
+        appRepo.persistReadPermission(uri)
+        val target = findWidgetOrDraft(widgetId) ?: return null
+        val updated = target.copy(
+            dataSourceType = DataSourceType.LOCAL_FILE,
+            dataSourceLocation = uri.toString()
+        )
+        updateWidgetConfig(updated)
+        return updated
+    }
+
+    private fun findWidgetOrDraft(widgetId: String): WidgetItem? {
+        val draft = _pendingNewPlacement.value
+        if (draft != null && draft.id == widgetId) return draft
+        return _uiState.value.layout.widgets.find { it.id == widgetId }
+    }
+
+    fun setHabitStatus(widget: WidgetItem, date: LocalDate, status: HabitStatus) {
+        val cfg = widget.habitConfig ?: HabitConfig()
+        updateWidgetConfig(widget.copy(habitConfig = cfg.withStatus(date, status)))
+    }
+
+    fun addReadingStreakProgress(widget: WidgetItem, delta: Int) {
+        val cfg = widget.readingStreakConfig ?: ReadingStreakConfig()
+        updateWidgetConfig(widget.copy(readingStreakConfig = cfg.withAddedReading(delta)))
+    }
+
+    fun cyclePhotoWidget(widget: WidgetItem): Boolean {
+        val cfg = widget.photoConfig ?: PhotoConfig()
+        if (cfg.imagePaths.isEmpty()) return false
+        if (cfg.imagePaths.size > 1) {
+            val nextIdx = (cfg.currentIndex + 1) % cfg.imagePaths.size
+            updateWidgetConfig(widget.copy(photoConfig = cfg.copy(currentIndex = nextIdx)))
+        }
+        return true
+    }
+
+    suspend fun searchWeatherCity(query: String): List<GeoCityResult> {
+        return weatherRepo.searchCity(query)
     }
 
     fun resetToDefaultLayout() {
@@ -376,35 +611,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleHideApp(app: AppEntry) {
         val current = _uiState.value.layout
         val hidden = current.hiddenPackages.toMutableSet()
-        if (app.packageName in hidden) {
-            hidden.remove(app.packageName)
-        } else {
-            hidden.add(app.packageName)
-        }
+        if (app.packageName in hidden) hidden.remove(app.packageName) else hidden.add(app.packageName)
         saveLayout(current.copy(hiddenPackages = hidden))
     }
 
-    fun handleWidgetTap(widget: WidgetItem, dataState: WidgetDataState) {
-        if (widget.type == WidgetType.APP_SHORTCUT && widget.shortcutPackage.isNotBlank()) {
-            appRepo.launchApp(widget.shortcutPackage)
-            return
-        }
-        val tap = dataState.payload?.tapAction ?: return
-        when (tap.type.lowercase()) {
-            "launch_app" -> {
-                val pkg = tap.packageName
-                if (!pkg.isNullOrBlank()) {
-                    appRepo.launchApp(pkg)
+    fun handleStandardWidgetTap(widget: WidgetItem, dataState: WidgetDataState) {
+        when (widget.type) {
+            WidgetType.APP_SHORTCUT -> {
+                if (widget.shortcutPackage.isNotBlank()) {
+                    appRepo.launchApp(widget.shortcutPackage)
                 }
             }
-            "open_url" -> {
-                val url = tap.url
-                if (!url.isNullOrBlank()) {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    runCatching { getApplication<Application>().startActivity(intent) }
+            WidgetType.QUICK_TILE -> {
+                val tileType = widget.quickTileConfig?.tileType ?: QuickTileType.WIFI
+                QuickTileHelper.triggerTileAction(getApplication(), tileType)
+                refreshStatus()
+            }
+            WidgetType.WEATHER -> refreshSingleWidget(widget)
+            else -> handlePayloadTapAction(widget, dataState)
+        }
+    }
+
+    private fun handlePayloadTapAction(widget: WidgetItem, dataState: WidgetDataState) {
+        val tap = dataState.payload?.tapAction ?: return
+        when (tap.type.lowercase()) {
+            "launch_app" -> tap.packageName?.takeIf { it.isNotBlank() }?.let { appRepo.launchApp(it) }
+            "open_url" -> tap.url?.takeIf { it.isNotBlank() }?.let { url ->
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                 }
+                runCatching { getApplication<Application>().startActivity(intent) }
             }
             "refresh" -> refreshSingleWidget(widget)
         }

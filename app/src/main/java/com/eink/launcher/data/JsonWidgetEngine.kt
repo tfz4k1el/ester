@@ -1,6 +1,7 @@
 package com.eink.launcher.data
 
 import android.content.Context
+import android.net.Uri
 import android.os.Environment
 import com.eink.launcher.model.DataSourceType
 import com.eink.launcher.model.JsonBlock
@@ -15,44 +16,40 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
 object WidgetJsonTemplates {
-    val BOOK_PROGRESS_SAMPLE = """
+    val READING_ANALYTICS_SAMPLE = """
         {
           "version": 1,
-          "title": "The Psychology of Money",
-          "author": "Morgan Housel",
-          "status": "Read: 5% · <1 min",
-          "progress": 0.05,
-          "coverText": "The\nPsychology\nof\nMoney",
-          "tapAction": {
-            "type": "launch_app",
-            "packageName": "com.onyx.kreader"
-          }
+          "title": "Reading",
+          "streak": 6,
+          "todayAmount": 35,
+          "dailyGoal": 45,
+          "goalUnit": "min",
+          "weeklyMinutes": [20, 45, 30, 50, 40, 25, 35]
         }
     """.trimIndent()
 
     val SYSTEM_JSON_SAMPLE = """
         {
           "version": 1,
-          "title": "JSON Widget Engine",
+          "title": "ester JSON Engine",
           "subtitle": "Long-press to resize rows/cols or edit JSON",
           "blocks": [
             { "type": "header", "left": "Status", "right": "READY" },
             { "type": "row", "rowItems": [
               { "label": "Source", "value": "Inline / File / HTTP" },
-              { "label": "Refresh", "value": "Manual / Periodic" }
+              { "label": "Refresh", "value": "Manual / Push" }
             ]},
             { "type": "progress", "label": "Pipeline", "progress": 1.0, "caption": "100%" },
             { "type": "divider" },
             { "type": "list", "items": [
-              "Drop .json files in Documents/EInkLauncher/",
-              "Or broadcast com.eink.launcher.ACTION_UPDATE_WIDGET",
-              "Or fetch from any HTTP JSON endpoint"
+              "Drop .json files in Documents/ester/",
+              "Broadcast com.eink.launcher.ACTION_UPDATE_WIDGET",
+              "Fetch from any HTTP JSON endpoint"
             ]}
           ]
         }
@@ -96,7 +93,16 @@ class JsonWidgetEngine(private val context: Context? = null) {
 
     fun defaultExternalWidgetsDir(): File {
         val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
-        return File(docs, "EInkLauncher")
+        return File(docs, "ester")
+    }
+
+    fun listAvailableStorageFiles(): List<File> {
+        val dir = defaultExternalWidgetsDir()
+        if (!dir.exists() || !dir.isDirectory) return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".json", ignoreCase = true) }
+            ?.sortedBy { it.name.lowercase() }
+            ?: emptyList()
     }
 
     suspend fun loadWidgetData(widget: WidgetItem): WidgetDataState = withContext(Dispatchers.IO) {
@@ -121,6 +127,15 @@ class JsonWidgetEngine(private val context: Context? = null) {
                 val loc = widget.dataSourceLocation.trim()
                 if (loc.isBlank()) {
                     return@withContext WidgetDataState(error = "No file path set", lastUpdatedEpochMs = now)
+                }
+                if (loc.startsWith("content://") && context != null) {
+                    return@withContext runCatching {
+                        context.contentResolver.openInputStream(Uri.parse(loc))?.bufferedReader()?.use {
+                            parseRawJson(it.readText(), now)
+                        } ?: WidgetDataState(error = "Cannot open URI: $loc", lastUpdatedEpochMs = now)
+                    }.getOrElse {
+                        WidgetDataState(error = it.message ?: "Read failed", lastUpdatedEpochMs = now)
+                    }
                 }
                 val file = resolveFilePath(loc)
                 if (!file.exists() || !file.canRead()) {
@@ -193,17 +208,19 @@ class JsonWidgetEngine(private val context: Context? = null) {
             }
 
             val parsed = json.decodeFromString<JsonWidgetPayload>(trimmed)
-            val isSpecializedCard = !parsed.author.isNullOrBlank() ||
-                parsed.progress != null ||
+            val isSpecializedCard = parsed.progress != null ||
                 parsed.total != null ||
                 parsed.completed != null ||
+                parsed.todayAmount != null ||
+                parsed.dailyGoal != null ||
+                parsed.streak != null ||
+                parsed.weeklyMinutes.isNotEmpty() ||
                 !parsed.phaseName.isNullOrBlank() ||
                 parsed.blocks.isNotEmpty()
 
             val finalPayload = if (isSpecializedCard) {
                 parsed
             } else {
-                // Arbitrary JSON object (e.g. {"cpu":"18%","status":"ok"}): map keys into row blocks
                 val fallback = buildFallbackPayload(element)
                 parsed.copy(
                     title = parsed.title ?: fallback.title,

@@ -1,7 +1,5 @@
 package com.eink.launcher.ui.widgets
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -12,7 +10,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,10 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -40,11 +37,10 @@ import androidx.compose.ui.unit.sp
 import com.eink.launcher.domain.MoonCalculator
 import com.eink.launcher.model.DeviceStatus
 import com.eink.launcher.model.WidgetDataState
-import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.ui.components.EInkText
 import com.eink.launcher.ui.theme.EInkColors
-import com.eink.launcher.ui.theme.EInkShapes
 import com.eink.launcher.ui.theme.EInkTypography
+import com.eink.launcher.ui.theme.LocalEInkShapes
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -58,11 +54,11 @@ fun CalendarWidget(modifier: Modifier = Modifier) {
     val today = remember { LocalDate.now() }
     val ym = remember(today) { YearMonth.from(today) }
     val daysInMonth = ym.lengthOfMonth()
-    // Sunday = 0 .. Saturday = 6
     val firstDayCol = ym.atDay(1).dayOfWeek.value % 7
     val totalCells = firstDayCol + daysInMonth
     val weekRows = ceil(totalCells / 7.0).toInt().coerceAtLeast(4)
     val weekdays = listOf("S", "M", "T", "W", "T", "F", "S")
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
 
     BoxWithConstraints(
         modifier = modifier
@@ -119,7 +115,7 @@ fun CalendarWidget(modifier: Modifier = Modifier) {
                                         .size(if (compact) 18.dp else 22.dp)
                                         .background(
                                             if (isToday) EInkColors.Black else Color.Transparent,
-                                            EInkShapes.SmallBoxCorner
+                                            smallShape
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -187,140 +183,6 @@ fun ClockWidget(
 }
 
 @Composable
-fun ProgressBookWidget(
-    widget: WidgetItem,
-    dataState: WidgetDataState,
-    modifier: Modifier = Modifier
-) {
-    val payload = dataState.payload
-    val title = payload?.title ?: widget.title.ifBlank { "Reading Progress" }
-    val author = payload?.author ?: payload?.subtitle ?: ""
-    val progress = (payload?.progress ?: 0f).coerceIn(0f, 1f)
-    val status = payload?.status ?: "${(progress * 100).roundToInt()}%"
-    val coverText = payload?.coverText ?: title
-    val bitmap = remember(payload?.coverBase64) {
-        payload?.coverBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
-            runCatching {
-                val bytes = Base64.decode(b64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }.getOrNull()
-        }
-    }
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(10.dp)
-    ) {
-        val showCover = maxWidth >= 190.dp && maxHeight >= 52.dp
-        val isVertical = maxWidth < 190.dp && maxHeight >= 140.dp
-
-        if (isVertical) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                EInkText(
-                    text = title,
-                    style = EInkTypography.CardTitle.copy(fontSize = 15.sp),
-                    maxLines = 2
-                )
-                if (author.isNotBlank()) {
-                    EInkText(
-                        text = author,
-                        style = EInkTypography.Caption.copy(fontSize = 12.sp),
-                        maxLines = 1
-                    )
-                }
-                Column {
-                    EInkText(
-                        text = status,
-                        style = EInkTypography.Caption.copy(fontSize = 11.sp),
-                        maxLines = 1
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    EInkProgressBar(progress = progress)
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (showCover) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .aspectRatio(0.72f)
-                            .border(1.dp, EInkColors.Black, EInkShapes.SmallBoxCorner)
-                            .padding(4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (bitmap != null) {
-                            Image(
-                                bitmap = bitmap,
-                                contentDescription = title,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            EInkText(
-                                text = coverText,
-                                style = EInkTypography.Caption.copy(
-                                    fontSize = if (this@BoxWithConstraints.maxHeight < 85.dp) 8.sp else 10.sp,
-                                    lineHeight = if (this@BoxWithConstraints.maxHeight < 85.dp) 10.sp else 13.sp,
-                                    textAlign = TextAlign.Center,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                maxLines = 4
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(12.dp))
-                }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        EInkText(
-                            text = title,
-                            style = EInkTypography.CardTitle.copy(
-                                fontSize = if (this@BoxWithConstraints.maxHeight < 110.dp) 15.sp else 17.sp,
-                                fontWeight = FontWeight.Normal
-                            ),
-                            maxLines = 2
-                        )
-                        if (author.isNotBlank()) {
-                            Spacer(Modifier.height(2.dp))
-                            EInkText(
-                                text = author,
-                                style = EInkTypography.Body.copy(
-                                    fontSize = 13.sp,
-                                    color = EInkColors.DarkGray
-                                ),
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        EInkText(
-                            text = status,
-                            style = EInkTypography.Body.copy(fontSize = 13.sp),
-                            maxLines = 1
-                        )
-                        Spacer(Modifier.height(5.dp))
-                        EInkProgressBar(progress = progress)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun EInkProgressBar(progress: Float, modifier: Modifier = Modifier) {
     val clamped = progress.coerceIn(0f, 1f)
     Canvas(
@@ -354,6 +216,7 @@ fun MonthProgressWidget(
     val today = remember { LocalDate.now() }
     val ym = remember(today) { YearMonth.from(today) }
     val payload = dataState.payload
+    val smallShape = LocalEInkShapes.current.smallBoxCorner
 
     val total = (payload?.total ?: ym.lengthOfMonth()).coerceIn(1, 60)
     val completed = (payload?.completed ?: today.dayOfMonth).coerceIn(0, total)
@@ -365,11 +228,7 @@ fun MonthProgressWidget(
             .fillMaxSize()
             .padding(12.dp)
     ) {
-        val cols = when {
-            total <= 14 -> 7
-            total <= 31 -> 7
-            else -> 10
-        }
+        val cols = if (total <= 31) 7 else 10
         val rows = ceil(total.toDouble() / cols).toInt().coerceAtLeast(1)
         val cellGap = 5.dp
         val availW = (this@BoxWithConstraints.maxWidth - cellGap * (cols - 1)).coerceAtLeast(24.dp)
@@ -419,9 +278,9 @@ fun MonthProgressWidget(
                                     Box(
                                         modifier = Modifier
                                             .size(boxSize)
-                                            .clip(EInkShapes.SmallBoxCorner)
+                                            .clip(smallShape)
                                             .background(if (filled) EInkColors.Black else EInkColors.White)
-                                            .border(1.2.dp, EInkColors.Black, EInkShapes.SmallBoxCorner)
+                                            .border(1.2.dp, EInkColors.Black, smallShape)
                                     )
                                 } else {
                                     Spacer(modifier = Modifier.size(boxSize))
@@ -532,20 +391,17 @@ fun MoonDiscCanvas(cycleFraction: Float, modifier: Modifier = Modifier) {
         val cy = size.height / 2f
         val f = cycleFraction.coerceIn(0f, 1f)
 
-        // Start with dark disc (new moon) and draw lit region in crisp white
         drawCircle(
             color = EInkColors.Black,
             radius = radius,
             center = Offset(cx, cy)
         )
 
-        // Compute horizontal terminator scale (-1..1) from lunar phase
-        val k = cos(2.0 * Math.PI * f).toFloat() // 1 at new, -1 at full
+        val k = cos(2.0 * Math.PI * f).toFloat()
         val waxing = f <= 0.5f
 
         val litPath = Path()
         val steps = 40
-        // Right limb if waxing, left limb if waning
         for (i in 0..steps) {
             val angle = -Math.PI / 2.0 + Math.PI * i / steps
             val sinA = kotlin.math.sin(angle).toFloat()
@@ -554,7 +410,6 @@ fun MoonDiscCanvas(cycleFraction: Float, modifier: Modifier = Modifier) {
             val y = cy + radius * sinA
             if (i == 0) litPath.moveTo(x, y) else litPath.lineTo(x, y)
         }
-        // Terminator ellipse back from bottom to top
         for (i in steps downTo 0) {
             val angle = -Math.PI / 2.0 + Math.PI * i / steps
             val sinA = kotlin.math.sin(angle).toFloat()
@@ -576,39 +431,63 @@ fun MoonDiscCanvas(cycleFraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Nothing-style minimal app tile: white card with black stroke, zero inner padding box,
+ * filled monochrome black glyph (when enabled) filling the container, optional label.
+ */
 @Composable
 fun AppShortcutWidget(
     title: String,
     packageName: String,
+    appIcon: ImageBitmap? = null,
+    showLabel: Boolean = true,
+    monochromeTint: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val badge = remember(title, packageName) {
         title.ifBlank { packageName }.trim().take(2).uppercase()
     }
-    Column(
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .border(1.5.dp, EInkColors.Black, EInkShapes.SmallBoxCorner),
-            contentAlignment = Alignment.Center
+        val labelSpace = if (showLabel) 18.dp else 0.dp
+        val iconSize = min(maxWidth - 8.dp, maxHeight - labelSpace - 4.dp).coerceAtLeast(24.dp)
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            EInkText(
-                text = badge,
-                style = EInkTypography.CardTitle.copy(fontWeight = FontWeight.Bold),
-                maxLines = 1
-            )
+            if (appIcon != null) {
+                Image(
+                    bitmap = appIcon,
+                    contentDescription = title,
+                    modifier = Modifier.size(iconSize),
+                    contentScale = ContentScale.Fit,
+                    colorFilter = if (monochromeTint) ColorFilter.tint(EInkColors.Black) else null
+                )
+            } else {
+                EInkText(
+                    text = badge,
+                    style = EInkTypography.DisplayClock.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+            }
+            if (showLabel) {
+                Spacer(Modifier.height(2.dp))
+                EInkText(
+                    text = title.ifBlank { packageName },
+                    style = EInkTypography.Caption.copy(
+                        color = EInkColors.Black,
+                        textAlign = TextAlign.Center,
+                        fontSize = 10.sp
+                    ),
+                    maxLines = 1
+                )
+            }
         }
-        Spacer(Modifier.height(6.dp))
-        EInkText(
-            text = title.ifBlank { packageName },
-            style = EInkTypography.Caption.copy(color = EInkColors.Black, textAlign = TextAlign.Center),
-            maxLines = 2
-        )
     }
 }

@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "eink-launcher"
+rootProject.name = "ester"
 include(":app")

@@ -36,20 +36,33 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.eink.launcher.model.WidgetItem
 import com.eink.launcher.model.WidgetType
 import com.eink.launcher.ui.components.EInkText
-import com.eink.launcher.ui.dialogs.AddWidgetDialog
+import com.eink.launcher.ui.dialogs.DataFileLinkDialog
+import com.eink.launcher.ui.dialogs.EsterMenuDialog
 import com.eink.launcher.ui.dialogs.GridSettingsDialog
-import com.eink.launcher.ui.dialogs.JsonEditorDialog
+import com.eink.launcher.ui.dialogs.HabitCheckInDialog
+import com.eink.launcher.ui.dialogs.HabitSettingsDialog
+import com.eink.launcher.ui.dialogs.LauncherSettingsDialog
+import com.eink.launcher.ui.dialogs.PhotoSettingsDialog
+import com.eink.launcher.ui.dialogs.QuickTileSettingsDialog
+import com.eink.launcher.ui.dialogs.ReadingStreakActionDialog
+import com.eink.launcher.ui.dialogs.ReadingStreakSettingsDialog
+import com.eink.launcher.ui.dialogs.WeatherSettingsDialog
 import com.eink.launcher.ui.dialogs.WidgetSpanDialog
+import com.eink.launcher.ui.screens.AddWidgetScreen
 import com.eink.launcher.ui.screens.AppDrawerDialog
 import com.eink.launcher.ui.screens.DesktopScreen
 import com.eink.launcher.ui.theme.EInkColors
 import com.eink.launcher.ui.theme.EInkShapes
 import com.eink.launcher.ui.theme.EInkTheme
 import com.eink.launcher.ui.theme.EInkTypography
+import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+
+    private var activePickerWidgetId: String? = null
+    private var onWidgetPickedUpdated: ((WidgetItem) -> Unit)? = null
 
     private val bindWidgetLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -59,8 +72,46 @@ class MainActivity : ComponentActivity() {
 
     private val configureWidgetLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        viewModel.onAndroidConfigureFinished(result.resultCode == Activity.RESULT_OK)
+    ) {
+        viewModel.onAndroidConfigureFinished()
+    }
+
+    private val fontPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.addCustomFontFromUri(uri)
+        }
+    }
+
+    private val wallpaperPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.setWallpaperFromUri(uri)
+        }
+    }
+
+    private val widgetPhotoPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val id = activePickerWidgetId
+        if (uri != null && id != null) {
+            viewModel.addPhotoToWidget(id, uri)?.let { updated ->
+                onWidgetPickedUpdated?.invoke(updated)
+            }
+        }
+    }
+
+    private val storageFilePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val id = activePickerWidgetId
+        if (uri != null && id != null) {
+            viewModel.linkStorageFileToWidget(id, uri)?.let { updated ->
+                onWidgetPickedUpdated?.invoke(updated)
+            }
+        }
     }
 
     private val systemStatusReceiver = object : BroadcastReceiver() {
@@ -73,7 +124,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
 
-        // Pressing Back on a launcher returns to Page 1 / closes overlays instead of exiting Home
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (viewModel.uiState.value.currentPage != 0) {
@@ -83,15 +133,22 @@ class MainActivity : ComponentActivity() {
         })
 
         setContent {
-            EInkTheme {
-                val state by viewModel.uiState.collectAsState()
-                val pendingBind by viewModel.pendingBind.collectAsState()
+            val state by viewModel.uiState.collectAsState()
+            val pendingBind by viewModel.pendingBind.collectAsState()
+            val pendingNewPlacement by viewModel.pendingNewPlacement.collectAsState()
 
-                var showMenuDrawer by remember { mutableStateOf(false) }
-                var showAddWidget by remember { mutableStateOf(false) }
-                var showGridSettings by remember { mutableStateOf(false) }
-                var widgetToResize by remember { mutableStateOf<WidgetItem?>(null) }
-                var widgetToEditJson by remember { mutableStateOf<WidgetItem?>(null) }
+            EInkTheme(settings = state.layout.themeSettings) {
+                var showAllApps by remember { mutableStateOf(false) }
+                var showEsterMenu by remember { mutableStateOf(false) }
+                var showLauncherSettings by remember { mutableStateOf(false) }
+                var showAddWidgets by remember { mutableStateOf(false) }
+                var showWallpaperAndGrid by remember { mutableStateOf(false) }
+
+                var editingPlacementWidget by remember { mutableStateOf<WidgetItem?>(null) }
+                var widgetToConfigure by remember { mutableStateOf<WidgetItem?>(null) }
+                var widgetToLinkFile by remember { mutableStateOf<WidgetItem?>(null) }
+                var habitCheckInWidgetId by remember { mutableStateOf<String?>(null) }
+                var streakActionWidgetId by remember { mutableStateOf<String?>(null) }
 
                 LaunchedEffect(state.layout.grid.showCustomStatusBar) {
                     applySystemBarVisibility(hideStatusBar = state.layout.grid.showCustomStatusBar)
@@ -119,30 +176,65 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val iconPackId = state.layout.themeSettings.iconPackPackage
+                val usePureBlackTint = state.layout.themeSettings.monochromeBlackIcons &&
+                    iconPackId.isNotBlank() &&
+                    iconPackId != com.eink.launcher.data.AppIconManager.MONOCHROME_PACK_ID
+                val appsByPkg = remember(state.apps) { state.apps.associateBy { it.packageName } }
+
                 Box(modifier = Modifier.fillMaxSize()) {
                     DesktopScreen(
                         grid = state.layout.grid,
                         widgets = state.layout.widgets,
                         widgetDataMap = state.widgetDataMap,
+                        weatherDataMap = state.weatherDataMap,
+                        quickTileStatusMap = state.quickTileStatusMap,
+                        wallpaper = state.layout.wallpaper,
+                        showAppLabels = state.layout.themeSettings.showAppLabels,
+                        monochromeBlackIcons = usePureBlackTint,
                         deviceStatus = state.deviceStatus,
                         currentPage = state.currentPage,
                         flashOverlay = state.flashOverlay,
                         hostManager = viewModel.hostManager,
+                        appIconLoader = { pkg ->
+                            val entry = appsByPkg[pkg]
+                            viewModel.iconManager.loadAppIcon(
+                                packageName = pkg,
+                                activityName = entry?.activityName.orEmpty(),
+                                iconPackId = iconPackId
+                            )
+                        },
                         onPageChange = { viewModel.setPage(it) },
                         onRefreshAll = { viewModel.refreshAllWidgetData(triggerFlash = true) },
+                        onOpenEsterMenu = {
+                            viewModel.refreshStatus()
+                            showEsterMenu = true
+                        },
                         onOpenMenu = {
                             viewModel.reloadAppsAndProviders()
-                            showMenuDrawer = true
+                            showAllApps = true
                         },
                         onOpenAddWidget = {
                             viewModel.reloadAppsAndProviders()
-                            showAddWidget = true
+                            showAddWidgets = true
                         },
                         onWidgetTap = { widget, dataState ->
-                            viewModel.handleWidgetTap(widget, dataState)
+                            when (widget.type) {
+                                WidgetType.PHOTO -> {
+                                    if (!viewModel.cyclePhotoWidget(widget)) {
+                                        widgetToConfigure = widget
+                                    }
+                                }
+                                WidgetType.HABIT_TRACKER -> habitCheckInWidgetId = widget.id
+                                WidgetType.READING_STREAK -> streakActionWidgetId = widget.id
+                                else -> viewModel.handleStandardWidgetTap(widget, dataState)
+                            }
                         },
                         onWidgetLongPress = { widget ->
-                            widgetToResize = widget
+                            editingPlacementWidget = widget
+                        },
+                        onHabitStatusChange = { widget, status ->
+                            viewModel.setHabitStatus(widget, LocalDate.now(), status)
                         },
                         onOpenWifiSettings = { viewModel.appRepo.openWifiSettings() }
                     )
@@ -170,88 +262,158 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                if (showMenuDrawer) {
+                if (showAllApps) {
                     AppDrawerDialog(
                         apps = state.apps,
                         hiddenPackages = state.layout.hiddenPackages,
-                        onDismiss = { showMenuDrawer = false },
+                        viewMode = state.layout.drawerViewMode,
+                        onToggleViewMode = { viewModel.toggleDrawerViewMode() },
+                        iconLoader = { app ->
+                            viewModel.iconManager.loadAppIcon(
+                                packageName = app.packageName,
+                                activityName = app.activityName,
+                                iconPackId = iconPackId
+                            )
+                        },
+                        onDismiss = { showAllApps = false },
                         onLaunchApp = { viewModel.appRepo.launchApp(it.packageName) },
-                        onPinAppToDesktop = { viewModel.addAppShortcut(it) },
+                        onPinAppToDesktop = { app ->
+                            showAllApps = false
+                            viewModel.prepareDraftShortcut(app)
+                        },
                         onToggleHideApp = { viewModel.toggleHideApp(it) },
                         onOpenAppInfo = { viewModel.appRepo.openAppInfo(it.packageName) },
-                        onUninstallApp = { viewModel.appRepo.requestUninstall(it.packageName) },
-                        onOpenAddWidget = { showAddWidget = true },
-                        onOpenGridSettings = { showGridSettings = true },
-                        onSetDefaultLauncher = {
-                            viewModel.appRepo.buildDefaultLauncherIntent()?.let {
-                                runCatching { startActivity(it) }
-                            }
-                        },
-                        onOpenSystemSettings = { viewModel.appRepo.openSystemSettings() }
+                        onUninstallApp = { viewModel.appRepo.requestUninstall(it.packageName) }
                     )
                 }
 
-                if (showAddWidget) {
-                    AddWidgetDialog(
+                if (showEsterMenu) {
+                    EsterMenuDialog(
+                        isDefaultHome = state.isDefaultHome,
+                        onDismiss = { showEsterMenu = false },
+                        onOpenLauncherSettings = {
+                            viewModel.reloadAppsAndProviders()
+                            showLauncherSettings = true
+                        },
+                        onOpenAddWidgets = {
+                            viewModel.reloadAppsAndProviders()
+                            showAddWidgets = true
+                        },
+                        onOpenWallpaperAndGrid = { showWallpaperAndGrid = true },
+                        onOpenDefaultHomeApp = {
+                            runCatching { startActivity(viewModel.appRepo.buildDefaultLauncherIntent()) }
+                        }
+                    )
+                }
+
+                if (showLauncherSettings) {
+                    LauncherSettingsDialog(
+                        headerTitle = state.layout.grid.pageHeaderTitle,
+                        pageIndicatorStyle = state.layout.grid.pageIndicatorStyle,
+                        showStatusBar = state.layout.grid.showCustomStatusBar,
+                        themeSettings = state.layout.themeSettings,
+                        availableIconPacks = state.iconPacks,
+                        onDismiss = { showLauncherSettings = false },
+                        onRequestAddFont = {
+                            fontPickerLauncher.launch(arrayOf("*/*"))
+                        },
+                        onRemoveCustomFont = { viewModel.removeCustomFont(it) },
+                        onSave = { newTitle, newIndicatorStyle, newShowStatusBar, newTheme ->
+                            viewModel.updateLauncherSettings(newTitle, newIndicatorStyle, newShowStatusBar, newTheme)
+                            showLauncherSettings = false
+                        }
+                    )
+                }
+
+                if (showAddWidgets) {
+                    AddWidgetScreen(
                         installedApps = state.apps,
                         androidProviders = state.androidProviders,
-                        onDismiss = { showAddWidget = false },
-                        onAddBuiltIn = { type ->
-                            showAddWidget = false
-                            viewModel.addBuiltInWidget(type)
+                        deviceStatus = state.deviceStatus,
+                        appIconLoader = { app ->
+                            viewModel.iconManager.loadAppIcon(
+                                packageName = app.packageName,
+                                activityName = app.activityName,
+                                iconPackId = iconPackId
+                            )
                         },
-                        onAddShortcut = { app ->
-                            showAddWidget = false
-                            viewModel.addAppShortcut(app)
+                        widgetPreviewLoader = { provider ->
+                            viewModel.iconManager.loadWidgetPreview(provider.providerInfo)
                         },
-                        onAddAndroidWidget = { provider ->
-                            showAddWidget = false
+                        onDismiss = { showAddWidgets = false },
+                        onSelectBuiltIn = { type ->
+                            showAddWidgets = false
+                            viewModel.prepareDraftBuiltInWidget(type)
+                        },
+                        onSelectShortcut = { app ->
+                            showAddWidgets = false
+                            viewModel.prepareDraftShortcut(app)
+                        },
+                        onSelectAndroidWidget = { provider ->
+                            showAddWidgets = false
                             viewModel.startAddAndroidWidget(provider)
                         }
                     )
                 }
 
-                if (showGridSettings) {
+                if (showWallpaperAndGrid) {
                     GridSettingsDialog(
                         grid = state.layout.grid,
-                        exportedLayoutJson = viewModel.layoutRepo.exportJson(state.layout),
-                        onDismiss = { showGridSettings = false },
-                        onSaveGrid = { newGrid ->
-                            viewModel.updateGridConfig(newGrid)
-                            showGridSettings = false
-                        },
-                        onImportLayoutJson = { raw ->
-                            val err = viewModel.importLayoutJson(raw)
-                            if (err == null) showGridSettings = false
-                            err
+                        wallpaper = state.layout.wallpaper,
+                        onDismiss = { showWallpaperAndGrid = false },
+                        onPickWallpaper = { wallpaperPickerLauncher.launch(arrayOf("image/*")) },
+                        onClearWallpaper = { viewModel.clearWallpaper() },
+                        onSave = { newGrid, newWallpaper ->
+                            viewModel.updateGridAndWallpaper(newGrid, newWallpaper)
+                            showWallpaperAndGrid = false
                         },
                         onResetDefaults = {
                             viewModel.resetToDefaultLayout()
-                            showGridSettings = false
+                            showWallpaperAndGrid = false
                         }
                     )
                 }
 
-                val activeResize = widgetToResize
-                if (activeResize != null) {
-                    val hasConfigure = activeResize.type == WidgetType.ANDROID_WIDGET &&
-                        viewModel.hostManager.getProviderInfo(activeResize.appWidgetId)?.configure != null
+                // Placement dialog handles BOTH newly added drafts and long-pressed existing widgets
+                val activePlacement = pendingNewPlacement ?: editingPlacementWidget
+                val isAddingNew = pendingNewPlacement != null
+                if (activePlacement != null) {
+                    val hasConfigure = activePlacement.type == WidgetType.ANDROID_WIDGET &&
+                        viewModel.hostManager.getProviderInfo(activePlacement.appWidgetId)?.configure != null
                     WidgetSpanDialog(
-                        widget = activeResize,
+                        widget = activePlacement,
                         allWidgets = state.layout.widgets,
                         grid = state.layout.grid,
                         hasAndroidConfigure = hasConfigure,
-                        onDismiss = { widgetToResize = null },
-                        onApplyPlacement = { updated ->
-                            viewModel.updateWidgetPlacement(updated)
-                            widgetToResize = null
+                        isAddingNew = isAddingNew,
+                        onDismiss = {
+                            if (isAddingNew) viewModel.cancelDraftWidget()
+                            else editingPlacementWidget = null
                         },
-                        onEditJson = { target ->
-                            widgetToResize = null
-                            widgetToEditJson = target
+                        onApplyPlacement = { placed ->
+                            if (isAddingNew) {
+                                viewModel.commitDraftWidget(placed)
+                            } else {
+                                viewModel.updateWidgetPlacement(placed)
+                                editingPlacementWidget = null
+                            }
+                        },
+                        onOpenWidgetSettings = { target ->
+                            editingPlacementWidget = null
+                            if (target.type in setOf(
+                                    WidgetType.JSON_CARD,
+                                    WidgetType.MONTH_PROGRESS,
+                                    WidgetType.MOON_PHASE
+                                )
+                            ) {
+                                widgetToLinkFile = target
+                            } else {
+                                widgetToConfigure = target
+                            }
                         },
                         onConfigureAndroidWidget = { target ->
-                            widgetToResize = null
+                            if (isAddingNew) viewModel.commitDraftWidget(target)
+                            else editingPlacementWidget = null
                             val cfg = viewModel.hostManager.getProviderInfo(target.appWidgetId)?.configure
                             if (cfg != null) {
                                 val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
@@ -263,25 +425,127 @@ class MainActivity : ComponentActivity() {
                         },
                         onRefreshWidget = { target ->
                             viewModel.refreshSingleWidget(target)
-                            widgetToResize = null
+                            editingPlacementWidget = null
                         },
                         onRemoveWidget = { target ->
-                            viewModel.removeWidget(target)
-                            widgetToResize = null
+                            if (isAddingNew) {
+                                viewModel.cancelDraftWidget()
+                            } else {
+                                viewModel.removeWidget(target)
+                                editingPlacementWidget = null
+                            }
                         }
                     )
                 }
 
-                val activeJsonEdit = widgetToEditJson
-                if (activeJsonEdit != null) {
-                    JsonEditorDialog(
-                        widget = activeJsonEdit,
-                        jsonEngine = viewModel.jsonEngine,
-                        onDismiss = { widgetToEditJson = null },
+                // Dedicated non-dev Widget Settings dialogs
+                val cfgTarget = widgetToConfigure
+                if (cfgTarget != null) {
+                    val saveConfig: (WidgetItem) -> Unit = { updated ->
+                        viewModel.updateWidgetConfig(updated)
+                        widgetToConfigure = null
+                    }
+                    when (cfgTarget.type) {
+                        WidgetType.WEATHER -> WeatherSettingsDialog(
+                            widget = cfgTarget,
+                            onSearchCity = { q -> viewModel.searchWeatherCity(q) },
+                            onLinkDataFile = {
+                                widgetToConfigure = null
+                                widgetToLinkFile = cfgTarget
+                            },
+                            onDismiss = { widgetToConfigure = null },
+                            onSave = saveConfig
+                        )
+                        WidgetType.PHOTO -> PhotoSettingsDialog(
+                            widget = cfgTarget,
+                            onAddPhotoFromPicker = {
+                                activePickerWidgetId = cfgTarget.id
+                                onWidgetPickedUpdated = { updated -> widgetToConfigure = updated }
+                                widgetPhotoPickerLauncher.launch(arrayOf("image/*"))
+                            },
+                            onDismiss = { widgetToConfigure = null },
+                            onSave = saveConfig
+                        )
+                        WidgetType.HABIT_TRACKER -> HabitSettingsDialog(
+                            widget = cfgTarget,
+                            onDismiss = { widgetToConfigure = null },
+                            onSave = saveConfig
+                        )
+                        WidgetType.QUICK_TILE -> QuickTileSettingsDialog(
+                            widget = cfgTarget,
+                            onDismiss = { widgetToConfigure = null },
+                            onSave = saveConfig
+                        )
+                        WidgetType.READING_STREAK -> ReadingStreakSettingsDialog(
+                            widget = cfgTarget,
+                            installedApps = state.apps,
+                            onLinkDataFile = {
+                                widgetToConfigure = null
+                                widgetToLinkFile = cfgTarget
+                            },
+                            onDismiss = { widgetToConfigure = null },
+                            onSave = saveConfig
+                        )
+                        else -> DataFileLinkDialog(
+                            widget = cfgTarget,
+                            availableStorageFiles = viewModel.jsonEngine.listAvailableStorageFiles(),
+                            onBrowseStorageFile = {
+                                activePickerWidgetId = cfgTarget.id
+                                onWidgetPickedUpdated = { updated -> widgetToConfigure = updated }
+                                storageFilePickerLauncher.launch(arrayOf("*/*"))
+                            },
+                            onDismiss = { widgetToConfigure = null },
+                            onSave = saveConfig
+                        )
+                    }
+                }
+
+                val linkTarget = widgetToLinkFile
+                if (linkTarget != null) {
+                    DataFileLinkDialog(
+                        widget = linkTarget,
+                        availableStorageFiles = viewModel.jsonEngine.listAvailableStorageFiles(),
+                        onBrowseStorageFile = {
+                            activePickerWidgetId = linkTarget.id
+                            onWidgetPickedUpdated = { updated -> widgetToLinkFile = updated }
+                            storageFilePickerLauncher.launch(arrayOf("*/*"))
+                        },
+                        onDismiss = { widgetToLinkFile = null },
                         onSave = { updated ->
-                            viewModel.updateWidgetDataConfig(updated)
-                            widgetToEditJson = null
+                            viewModel.updateWidgetConfig(updated)
+                            widgetToLinkFile = null
                         }
+                    )
+                }
+
+                val habitWidget = habitCheckInWidgetId?.let { id ->
+                    state.layout.widgets.find { it.id == id }
+                }
+                if (habitWidget != null) {
+                    HabitCheckInDialog(
+                        widget = habitWidget,
+                        onDismiss = { habitCheckInWidgetId = null },
+                        onOpenSettings = { widgetToConfigure = habitWidget },
+                        onUpdateHabit = { updatedCfg ->
+                            viewModel.updateWidgetConfig(habitWidget.copy(habitConfig = updatedCfg))
+                        }
+                    )
+                }
+
+                val streakWidget = streakActionWidgetId?.let { id ->
+                    state.layout.widgets.find { it.id == id }
+                }
+                if (streakWidget != null) {
+                    ReadingStreakActionDialog(
+                        widget = streakWidget,
+                        onDismiss = { streakActionWidgetId = null },
+                        onAddProgress = { delta ->
+                            viewModel.addReadingStreakProgress(streakWidget, delta)
+                        },
+                        onLaunchReader = { pkg ->
+                            viewModel.appRepo.launchApp(pkg)
+                        },
+                        onOpenSettings = { widgetToConfigure = streakWidget }
                     )
                 }
             }
