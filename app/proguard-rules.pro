@@ -1,0 +1,3 @@
+-keepattributes *Annotation*
+-keepclassmembers class com.eink.launcher.model.** { *; }
+-dontwarn kotlinx.serialization.**

@@ -1,0 +1,390 @@
+package com.eink.launcher.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.eink.launcher.ui.theme.EInkColors
+import com.eink.launcher.ui.theme.EInkShapes
+import com.eink.launcher.ui.theme.EInkTypography
+
+@Composable
+fun EInkText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = EInkTypography.Body,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Ellipsis
+) {
+    BasicText(
+        text = text,
+        modifier = modifier,
+        style = style,
+        maxLines = maxLines,
+        overflow = overflow
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun EInkCard(
+    modifier: Modifier = Modifier,
+    border: BorderStroke = EInkShapes.CardBorder,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val clickMod = if (onClick != null || onLongClick != null) {
+        Modifier.combinedClickable(
+            interactionSource = interaction,
+            indication = null,
+            onClick = { onClick?.invoke() },
+            onLongClick = onLongClick
+        )
+    } else {
+        Modifier
+    }
+    Box(
+        modifier = modifier
+            .clip(EInkShapes.CardCorner)
+            .background(EInkColors.White)
+            .border(border, EInkShapes.CardCorner)
+            .then(clickMod),
+        content = content
+    )
+}
+
+@Composable
+fun EInkButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    filled: Boolean = false,
+    enabled: Boolean = true
+) {
+    val bg = when {
+        !enabled -> EInkColors.White
+        filled -> EInkColors.Black
+        else -> EInkColors.White
+    }
+    val fg = when {
+        !enabled -> EInkColors.MidGray
+        filled -> EInkColors.White
+        else -> EInkColors.Black
+    }
+    val borderColor = if (enabled) EInkColors.Black else EInkColors.MidGray
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .clip(EInkShapes.SmallBoxCorner)
+            .background(bg)
+            .border(1.5.dp, borderColor, EInkShapes.SmallBoxCorner)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        EInkText(
+            text = label,
+            style = EInkTypography.Body.copy(
+                color = fg,
+                fontWeight = FontWeight.Medium
+            ),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun EInkIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    content: @Composable () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+@Composable
+fun EInkStepper(
+    label: String,
+    value: Int,
+    minValue: Int,
+    maxValue: Int,
+    onValueChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    suffix: String = ""
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        EInkText(
+            text = label,
+            style = EInkTypography.Body.copy(fontWeight = FontWeight.Medium),
+            modifier = Modifier.weight(1f)
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            EInkButton(
+                label = "−",
+                enabled = value > minValue,
+                onClick = { if (value > minValue) onValueChange(value - 1) },
+                modifier = Modifier.size(40.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .widthIn(min = 56.dp)
+                    .height(40.dp)
+                    .border(1.dp, EInkColors.Black, EInkShapes.SmallBoxCorner)
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                EInkText(
+                    text = "$value$suffix",
+                    style = EInkTypography.Body.copy(fontWeight = FontWeight.Bold, fontSize = 15.sp),
+                    maxLines = 1
+                )
+            }
+            EInkButton(
+                label = "+",
+                enabled = value < maxValue,
+                onClick = { if (value < maxValue) onValueChange(value + 1) },
+                modifier = Modifier.size(40.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun EInkDivider(modifier: Modifier = Modifier, thickness: Dp = 1.dp) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(thickness)
+            .background(EInkColors.Black)
+    )
+}
+
+@Composable
+fun EInkDialogFrame(
+    title: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    maxWidth: Dp = 480.dp,
+    content: @Composable () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = maxWidth)
+                    .fillMaxWidth()
+                    .background(EInkColors.White, EInkShapes.CardCorner)
+                    .border(2.dp, EInkColors.Black, EInkShapes.CardCorner)
+                    .padding(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    EInkText(
+                        text = title,
+                        style = EInkTypography.HeaderTitle.copy(fontSize = 18.sp, fontWeight = FontWeight.Medium),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1
+                    )
+                    EInkButton(label = "✕", onClick = onDismiss, modifier = Modifier.size(34.dp))
+                }
+                EInkDivider(modifier = Modifier.padding(vertical = 10.dp))
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+fun RefreshIcon(modifier: Modifier = Modifier, size: Dp = 20.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val stroke = 2.dp.toPx()
+        val inset = stroke * 1.4f
+        drawArc(
+            color = EInkColors.Black,
+            startAngle = -35f,
+            sweepAngle = 285f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = Size(this.size.width - inset * 2, this.size.height - inset * 2),
+            style = Stroke(width = stroke, cap = StrokeCap.Square)
+        )
+        // Arrowhead at top right
+        val ax = this.size.width - inset * 1.15f
+        val ay = inset * 2.0f
+        val arrow = Path().apply {
+            moveTo(ax - stroke * 2.2f, ay)
+            lineTo(ax + stroke * 0.5f, ay)
+            lineTo(ax + stroke * 0.5f, ay - stroke * 2.5f)
+        }
+        drawPath(
+            path = arrow,
+            color = EInkColors.Black,
+            style = Stroke(width = stroke, cap = StrokeCap.Square, join = StrokeJoin.Miter)
+        )
+    }
+}
+
+@Composable
+fun MenuIcon(modifier: Modifier = Modifier, size: Dp = 20.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val stroke = 2.dp.toPx()
+        val left = 2.dp.toPx()
+        val right = this.size.width - 2.dp.toPx()
+        val y1 = this.size.height * 0.25f
+        val y2 = this.size.height * 0.50f
+        val y3 = this.size.height * 0.75f
+        drawLine(EInkColors.Black, Offset(left, y1), Offset(right, y1), strokeWidth = stroke)
+        drawLine(EInkColors.Black, Offset(left, y2), Offset(right, y2), strokeWidth = stroke)
+        drawLine(EInkColors.Black, Offset(left, y3), Offset(right, y3), strokeWidth = stroke)
+    }
+}
+
+@Composable
+fun BatteryIcon(percent: Int, isCharging: Boolean, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(width = 24.dp, height = 13.dp)) {
+        val stroke = 1.4.dp.toPx()
+        val capW = 2.2.dp.toPx()
+        val bodyW = size.width - capW - 1.dp.toPx()
+        val bodyH = size.height
+        drawRoundRect(
+            color = EInkColors.Black,
+            topLeft = Offset(0f, 0f),
+            size = Size(bodyW, bodyH),
+            cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
+            style = Stroke(width = stroke)
+        )
+        // Battery terminal nub
+        drawRect(
+            color = EInkColors.Black,
+            topLeft = Offset(bodyW + 1.dp.toPx(), bodyH * 0.28f),
+            size = Size(capW, bodyH * 0.44f)
+        )
+        val innerPad = stroke * 1.4f
+        val fillMaxW = (bodyW - innerPad * 2).coerceAtLeast(0f)
+        val fillW = fillMaxW * (percent.coerceIn(0, 100) / 100f)
+        if (fillW > 0f) {
+            drawRect(
+                color = EInkColors.Black,
+                topLeft = Offset(innerPad, innerPad),
+                size = Size(fillW, bodyH - innerPad * 2)
+            )
+        }
+        if (isCharging) {
+            val midX = bodyW * 0.5f
+            drawLine(
+                color = EInkColors.White,
+                start = Offset(midX + 1.5f, innerPad),
+                end = Offset(midX - 1.5f, bodyH - innerPad),
+                strokeWidth = 1.4f
+            )
+        }
+    }
+}
+
+@Composable
+fun WifiIcon(connected: Boolean, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(16.dp)) {
+        val stroke = 1.5.dp.toPx()
+        val cx = size.width / 2f
+        val bottomY = size.height * 0.85f
+        val radii = listOf(size.width * 0.45f, size.width * 0.28f)
+        for (r in radii) {
+            drawArc(
+                color = EInkColors.Black,
+                startAngle = 225f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = Offset(cx - r, bottomY - r),
+                size = Size(r * 2, r * 2),
+                style = Stroke(width = stroke, cap = StrokeCap.Round)
+            )
+        }
+        drawCircle(
+            color = EInkColors.Black,
+            radius = 1.5.dp.toPx(),
+            center = Offset(cx, bottomY)
+        )
+        if (!connected) {
+            drawLine(
+                color = EInkColors.Black,
+                start = Offset(2.dp.toPx(), size.height - 2.dp.toPx()),
+                end = Offset(size.width - 2.dp.toPx(), 2.dp.toPx()),
+                strokeWidth = stroke
+            )
+        }
+    }
+}
