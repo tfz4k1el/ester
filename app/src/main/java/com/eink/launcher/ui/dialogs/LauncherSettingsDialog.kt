@@ -64,6 +64,10 @@ fun LauncherSettingsDialog(
     onOpenRepo: () -> Unit = {},
     onReportBug: () -> Unit = {},
     dbSummary: String = "",
+    hasAllFilesAccess: Boolean = false,
+    hasUsageStatsAccess: Boolean = false,
+    onGrantAllFilesAccess: () -> Unit = {},
+    onGrantUsageStatsAccess: () -> Unit = {},
     onBackupDatabase: () -> Unit = {},
     onRestoreDatabase: () -> Unit = {},
     onSave: (
@@ -369,6 +373,28 @@ fun LauncherSettingsDialog(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    EInkDivider()
+                    EInkText(
+                        text = "Reader Sync Permissions (KOReader / NeoReader / Screen Time)",
+                        style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold, color = EInkColors.Black)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        EInkButton(
+                            label = if (hasAllFilesAccess) "Files: Allowed" else "Allow Files",
+                            filled = !hasAllFilesAccess,
+                            onClick = onGrantAllFilesAccess,
+                            modifier = Modifier.weight(1f)
+                        )
+                        EInkButton(
+                            label = if (hasUsageStatsAccess) "Usage: Allowed" else "Allow Usage",
+                            filled = !hasUsageStatsAccess,
+                            onClick = onGrantUsageStatsAccess,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -416,7 +442,11 @@ fun LauncherSettingsDialog(
                         style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold, color = EInkColors.Black)
                     )
                     EInkText(
-                        text = "v${BuildConfig.VERSION_NAME} — Renamed to ester; full-screen App Drawer & Settings; external icon pack & monochrome tinting; Weather, Photo, Habit, Quick Tile & Reading Analytics widgets; built-in image gallery picker; ester chemical menu icon; horizontal scroll controls.",
+                        text = "v${BuildConfig.VERSION_NAME} — Universal KOReader, Boox NeoReader & UsageStats auto-sync for Currently Reading & Reading Analytics; direct EPUB/PDF/CBZ cover & metadata extraction; 3-way .sdr sidecar & statistics.sqlite3 support; tap-to-open books.",
+                        style = EInkTypography.Caption
+                    )
+                    EInkText(
+                        text = "v1.1.0 — Renamed to ester; full-screen App Drawer & Settings; external icon pack & monochrome tinting; Weather, Photo, Habit, Quick Tile, Streak & Reading widgets; SQLite backup/restore.",
                         style = EInkTypography.Caption
                     )
                     EInkText(

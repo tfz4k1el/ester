@@ -2,6 +2,7 @@ package com.eink.launcher.data
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AppOpsManager
 import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.ContentUris
@@ -16,11 +17,14 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Environment
 import android.os.Process
+import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.eink.launcher.model.AppEntry
 import com.eink.launcher.model.DeviceStatus
 import java.io.File
@@ -169,6 +173,166 @@ class AppRepository(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
         runCatching { context.startActivity(intent) }
+    }
+
+    fun hasAllFilesAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    fun openAllFilesAccessSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val candidates = listOf(
+                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                },
+                Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+            )
+            for (intent in candidates) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) return
+            }
+        }
+        openAppInfo(context.packageName)
+    }
+
+    @Suppress("DEPRECATION")
+    fun hasUsageStatsAccess(): Boolean {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        } else {
+            appOps.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        }
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    fun openUsageAccessSettings() {
+        val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        }
+        if (!runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
+            openSystemSettings()
+        }
+    }
+
+    fun isPackageInstalled(packageName: String): Boolean {
+        if (packageName.isBlank()) return false
+        return runCatching {
+            context.packageManager.getPackageInfo(packageName, 0)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun getAppLabel(packageName: String): String {
+        if (packageName.isBlank()) return ""
+        return runCatching {
+            val ai = context.packageManager.getApplicationInfo(packageName, 0)
+            context.packageManager.getApplicationLabel(ai).toString()
+        }.getOrDefault(packageName)
+    }
+
+    fun findInstalledKoreaderPackage(): String? {
+        return listOf("org.koreader.launcher", "org.koreader.launcher.fdroid")
+            .firstOrNull { isPackageInstalled(it) }
+    }
+
+    fun findInstalledDefaultReaderPackage(): String? {
+        return findInstalledKoreaderPackage()
+            ?: if (isPackageInstalled("com.onyx.kreader")) "com.onyx.kreader" else null
+    }
+
+    fun openBookFile(filePath: String, preferredPackage: String = ""): Boolean {
+        val file = filePath.takeIf { it.isNotBlank() }?.let { File(it) }
+        if (file != null && file.exists() && file.isFile) {
+            val ext = file.extension.lowercase(Locale.ROOT)
+            val mime = BOOK_MIME_TYPES[ext] ?: "*/*"
+            val contentUri = runCatching {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            }.getOrNull() ?: Uri.fromFile(file)
+
+            val targetPkg = preferredPackage.takeIf { isPackageInstalled(it) }
+                ?: findInstalledDefaultReaderPackage()
+            if (targetPkg != null) {
+                val targeted = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(contentUri, mime)
+                    setPackage(targetPkg)
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                if (runCatching { context.startActivity(targeted); true }.getOrDefault(false)) {
+                    return true
+                }
+            }
+            val generic = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, mime)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            if (runCatching { context.startActivity(generic); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+        val fallbackPkg = preferredPackage.takeIf { isPackageInstalled(it) }
+            ?: findInstalledDefaultReaderPackage()
+        return if (fallbackPkg != null) launchApp(fallbackPkg) else false
+    }
+
+    fun openCalendarApp(): Boolean {
+        val intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        }
+        return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+    }
+
+    fun openClockApp(): Boolean {
+        val candidates = listOf(
+            Intent(AlarmClock.ACTION_SHOW_ALARMS),
+            Intent(AlarmClock.ACTION_SET_ALARM)
+        )
+        for (intent in candidates) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) return true
+        }
+        return false
+    }
+
+    companion object {
+        private val BOOK_MIME_TYPES = mapOf(
+            "epub" to "application/epub+zip",
+            "pdf" to "application/pdf",
+            "mobi" to "application/x-mobipocket-ebook",
+            "azw" to "application/vnd.amazon.ebook",
+            "azw3" to "application/vnd.amazon.ebook",
+            "fb2" to "application/x-fb2",
+            "txt" to "text/plain",
+            "djvu" to "image/vnd.djvu",
+            "cbz" to "application/x-cbz",
+            "cbr" to "application/x-cbr",
+            "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "doc" to "application/msword",
+            "rtf" to "application/rtf"
+        )
     }
 
     fun queryDisplayName(uri: Uri): String {

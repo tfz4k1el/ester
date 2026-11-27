@@ -14,6 +14,7 @@ import com.eink.launcher.data.GeoCityResult
 import com.eink.launcher.data.InstalledWidgetProvider
 import com.eink.launcher.data.LayoutRepository
 import com.eink.launcher.data.QuickTileHelper
+import com.eink.launcher.data.ReaderSyncRepository
 import com.eink.launcher.data.WeatherRepository
 import com.eink.launcher.data.WidgetHostManager
 import com.eink.launcher.domain.GridSolver
@@ -97,7 +98,11 @@ data class LauncherUiState(
     val flashOverlay: Boolean = false,
     val statusMessage: String? = null,
     val statusActionAccessibility: Boolean = false,
-    val dbSummary: String = ""
+    val dbSummary: String = "",
+    val hasAllFilesAccess: Boolean = false,
+    val hasUsageStatsAccess: Boolean = false,
+    val installedReaderPackage: String = "",
+    val installedReaderLabel: String = ""
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -108,6 +113,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val hostManager = WidgetHostManager(application)
     val iconManager = AppIconManager(application)
     val weatherRepo = WeatherRepository(application)
+    val readerSyncRepo = ReaderSyncRepository(application, appRepo)
 
     private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
@@ -138,6 +144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var refreshAllJob: Job? = null
     private var reloadAppsJob: Job? = null
+    private var readerSyncJob: Job? = null
 
     init {
         val rawLayout = layoutRepo.load()
@@ -161,6 +168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshStatus()
         reloadAppsAndProviders()
         loadCachedWeather()
+        syncReaderData(showFeedback = false)
     }
 
     fun startWidgetHost() = hostManager.startListening()
@@ -170,11 +178,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val status = appRepo.readDeviceStatus()
         val tileStatuses = QuickTileHelper.readAllStatuses(getApplication())
         val isHome = appRepo.isDefaultLauncher()
+        val hasFiles = appRepo.hasAllFilesAccess()
+        val hasUsage = appRepo.hasUsageStatsAccess()
+        val readerPkg = appRepo.findInstalledDefaultReaderPackage().orEmpty()
+        val readerLbl = if (readerPkg.isNotBlank()) appRepo.getAppLabel(readerPkg) else ""
         _uiState.update {
             it.copy(
                 deviceStatus = status,
                 quickTileStatusMap = tileStatuses,
-                isDefaultHome = isHome
+                isDefaultHome = isHome,
+                hasAllFilesAccess = hasFiles,
+                hasUsageStatsAccess = hasUsage,
+                installedReaderPackage = readerPkg,
+                installedReaderLabel = readerLbl
             )
         }
     }
@@ -239,20 +255,144 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val filteredWeather = state.weatherDataMap.filterKeys { it in validIds }
                 state.copy(weatherDataMap = filteredWeather + weatherResults)
             }
+            syncReaderData(showFeedback = false)
         }
     }
 
     fun refreshSingleWidget(widget: WidgetItem) {
         viewModelScope.launch {
-            if (widget.type == WidgetType.WEATHER) {
-                val cfg = widget.weatherConfig ?: WeatherConfig()
-                val weather = weatherRepo.fetchWeather(widget.id, cfg)
-                _uiState.update { it.copy(weatherDataMap = it.weatherDataMap + (widget.id to weather)) }
-            }
-            if (widget.type == WidgetType.QUICK_TILE) {
-                refreshStatus()
+            when (widget.type) {
+                WidgetType.WEATHER -> {
+                    val cfg = widget.weatherConfig ?: WeatherConfig()
+                    val weather = weatherRepo.fetchWeather(widget.id, cfg)
+                    _uiState.update { it.copy(weatherDataMap = it.weatherDataMap + (widget.id to weather)) }
+                }
+                WidgetType.QUICK_TILE,
+                WidgetType.CALENDAR,
+                WidgetType.CLOCK,
+                WidgetType.MOON_PHASE -> refreshStatus()
+                WidgetType.CURRENTLY_READING,
+                WidgetType.READING_STREAK -> syncReaderData(showFeedback = false)
+                WidgetType.ANDROID_WIDGET -> {
+                    hostManager.startListening()
+                    refreshStatus()
+                }
+                else -> Unit
             }
         }
+    }
+
+    fun syncReaderData(showFeedback: Boolean = false) {
+        readerSyncJob?.cancel()
+        readerSyncJob = viewModelScope.launch {
+            val currentWidgets = _uiState.value.layout.widgets
+            val extraPackages = buildSet {
+                for (w in currentWidgets) {
+                    w.readingStreakConfig?.readerPackage?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    w.currentlyReadingConfig?.readerPackage?.takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+            }
+            val snapshot = readerSyncRepo.sync(extraPackages)
+            val latestLayout = _uiState.value.layout
+            val updatedWidgets = latestLayout.widgets.map { w ->
+                when (w.type) {
+                    WidgetType.CURRENTLY_READING -> applySyncedBook(w, snapshot)
+                    WidgetType.READING_STREAK -> applySyncedStats(w, snapshot)
+                    else -> w
+                }
+            }
+
+            if (updatedWidgets != latestLayout.widgets) {
+                val nextLayout = latestLayout.copy(widgets = updatedWidgets)
+                saveLayout(nextLayout)
+                updatedWidgets.forEachIndexed { idx, w ->
+                    if (w != latestLayout.widgets.getOrNull(idx)) {
+                        db.persistWidget(w)
+                    }
+                }
+                refreshDbSummary()
+            }
+
+            _uiState.update {
+                it.copy(
+                    hasAllFilesAccess = snapshot.hasAllFilesAccess,
+                    hasUsageStatsAccess = snapshot.hasUsageAccess,
+                    installedReaderPackage = snapshot.defaultReaderPackage,
+                    installedReaderLabel = snapshot.defaultReaderLabel
+                )
+            }
+
+            if (showFeedback) {
+                val msg = when {
+                    !snapshot.hasAllFilesAccess && !snapshot.hasUsageAccess ->
+                        "Grant All Files & Usage access to auto-sync KOReader"
+                    snapshot.currentBook != null ->
+                        "Synced ${snapshot.currentBook.sourceLabel}: ${snapshot.currentBook.title}"
+                    snapshot.dailyMinutes.isNotEmpty() ->
+                        "Synced reading stats (${snapshot.dailyMinutes.size} days)"
+                    else ->
+                        "No KOReader or NeoReader book data found yet"
+                }
+                showMessage(msg)
+            }
+        }
+    }
+
+    private fun applySyncedBook(widget: WidgetItem, snapshot: com.eink.launcher.data.ReaderSyncSnapshot): WidgetItem {
+        val cfg = widget.currentlyReadingConfig ?: CurrentlyReadingConfig()
+        if (!cfg.autoSyncReader) return widget
+        val book = snapshot.currentBook ?: return widget
+        val sameBook = cfg.bookFilePath.isNotBlank() && cfg.bookFilePath == book.bookFilePath
+        val hasManualCover = sameBook &&
+            cfg.coverImagePath.contains("/widget_photos/") &&
+            File(cfg.coverImagePath).exists()
+        val resolvedCover = when {
+            hasManualCover -> cfg.coverImagePath
+            book.coverImagePath.isNotBlank() -> book.coverImagePath
+            sameBook -> cfg.coverImagePath
+            else -> ""
+        }
+        val nextCfg = cfg.copy(
+            bookTitle = book.title,
+            author = book.author,
+            timeLeftLabel = book.timeLeftLabel,
+            progressPercent = book.progressPercent,
+            coverImagePath = resolvedCover,
+            bookFilePath = book.bookFilePath,
+            readerPackage = book.readerPackage,
+            sourceLabel = book.sourceLabel
+        )
+        return widget.copy(title = book.title, currentlyReadingConfig = nextCfg)
+    }
+
+    private fun applySyncedStats(widget: WidgetItem, snapshot: com.eink.launcher.data.ReaderSyncSnapshot): WidgetItem {
+        val cfg = widget.readingStreakConfig ?: ReadingStreakConfig()
+        if (!cfg.autoSyncStats) return widget
+
+        val sourceLogs = if (cfg.goalUnit == "pages") snapshot.dailyPages else snapshot.dailyMinutes
+        val mergedSynced = if (cfg.goalUnit == "pages") {
+            sourceLogs.filterValues { it > 0 }
+        } else {
+            cfg.syncedDailyLogs.toMutableMap().apply {
+                for ((day, amt) in sourceLogs) {
+                    if (amt > 0) this[day] = maxOf(this[day] ?: 0, amt)
+                }
+            }
+        }
+
+        val nextReaderPkg = cfg.readerPackage.ifBlank { snapshot.defaultReaderPackage }
+        val nextReaderLabel = if (cfg.readerPackage.isBlank()) snapshot.defaultReaderLabel else cfg.readerLabel
+        val nextBookTitle = snapshot.currentBook?.let { b ->
+            if (b.progressPercent > 0) "${b.title} · ${b.progressPercent}%" else b.title
+        } ?: cfg.currentBookTitle
+
+        val nextCfg = cfg.copy(
+            readerPackage = nextReaderPkg,
+            readerLabel = nextReaderLabel,
+            currentBookTitle = nextBookTitle,
+            syncedDailyLogs = mergedSynced
+        )
+        return widget.copy(readingStreakConfig = nextCfg)
     }
 
     fun setPage(page: Int) {
@@ -901,7 +1041,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshStatus()
             }
             WidgetType.WEATHER -> refreshSingleWidget(widget)
+            WidgetType.CALENDAR -> appRepo.openCalendarApp()
+            WidgetType.CLOCK -> appRepo.openClockApp()
             else -> Unit
+        }
+    }
+
+    fun handleCurrentlyReadingTap(widget: WidgetItem) {
+        val cfg = widget.currentlyReadingConfig ?: CurrentlyReadingConfig()
+        val hasTarget = cfg.bookFilePath.isNotBlank() || cfg.readerPackage.isNotBlank()
+        if (hasTarget) {
+            if (!appRepo.openBookFile(cfg.bookFilePath, cfg.readerPackage)) {
+                showMessage("Could not open book — opening settings")
+                setConfiguringWidgetId(widget.id)
+            }
+        } else {
+            setConfiguringWidgetId(widget.id)
         }
     }
 

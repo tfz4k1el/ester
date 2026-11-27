@@ -295,7 +295,7 @@ class MainActivity : ComponentActivity() {
                                 WidgetType.HABIT_TRACKER -> habitCheckInWidgetId = widget.id
                                 WidgetType.READING_STREAK -> streakActionWidgetId = widget.id
                                 WidgetType.STREAK -> customStreakActionWidgetId = widget.id
-                                WidgetType.CURRENTLY_READING -> viewModel.setConfiguringWidgetId(widget.id)
+                                WidgetType.CURRENTLY_READING -> viewModel.handleCurrentlyReadingTap(widget)
                                 else -> viewModel.handleStandardWidgetTap(widget)
                             }
                         },
@@ -381,6 +381,10 @@ class MainActivity : ComponentActivity() {
                             runCatching { startActivity(intent) }
                         },
                         dbSummary = state.dbSummary,
+                        hasAllFilesAccess = state.hasAllFilesAccess,
+                        hasUsageStatsAccess = state.hasUsageStatsAccess,
+                        onGrantAllFilesAccess = { viewModel.appRepo.openAllFilesAccessSettings() },
+                        onGrantUsageStatsAccess = { viewModel.appRepo.openUsageAccessSettings() },
                         onBackupDatabase = {
                             backupExportLauncher.launch("ester_backup_${LocalDate.now()}.db")
                         },
@@ -558,6 +562,11 @@ class MainActivity : ComponentActivity() {
                         WidgetType.READING_STREAK -> ReadingStreakSettingsDialog(
                             widget = cfgTarget,
                             installedApps = state.apps,
+                            hasAllFilesAccess = state.hasAllFilesAccess,
+                            hasUsageStatsAccess = state.hasUsageStatsAccess,
+                            onGrantAllFilesAccess = { viewModel.appRepo.openAllFilesAccessSettings() },
+                            onGrantUsageStatsAccess = { viewModel.appRepo.openUsageAccessSettings() },
+                            onSyncNow = { viewModel.syncReaderData(showFeedback = true) },
                             onDismiss = { viewModel.setConfiguringWidgetId(null) },
                             onSave = saveConfig
                         )
@@ -569,6 +578,9 @@ class MainActivity : ComponentActivity() {
                         WidgetType.CURRENTLY_READING -> CurrentlyReadingSettingsDialog(
                             widget = cfgTarget,
                             pickedCoverPath = pickedPhotoEvent?.takeIf { it.widgetId == cfgTarget.id }?.filePath,
+                            hasAllFilesAccess = state.hasAllFilesAccess,
+                            onGrantAllFilesAccess = { viewModel.appRepo.openAllFilesAccessSettings() },
+                            onSyncNow = { viewModel.syncReaderData(showFeedback = true) },
                             onConsumePickedCover = { viewModel.consumePickedPhotoEvent() },
                             onPickCoverFromGallery = {
                                 beginImagePick(ImagePickerTarget.BookCover(cfgTarget.id))
@@ -601,6 +613,13 @@ class MainActivity : ComponentActivity() {
                 if (streakWidget != null) {
                     ReadingStreakActionDialog(
                         widget = streakWidget,
+                        defaultReaderPackage = state.installedReaderPackage,
+                        defaultReaderLabel = state.installedReaderLabel,
+                        hasAllFilesAccess = state.hasAllFilesAccess,
+                        hasUsageStatsAccess = state.hasUsageStatsAccess,
+                        onGrantAllFilesAccess = { viewModel.appRepo.openAllFilesAccessSettings() },
+                        onGrantUsageStatsAccess = { viewModel.appRepo.openUsageAccessSettings() },
+                        onSyncNow = { viewModel.syncReaderData(showFeedback = true) },
                         onDismiss = { streakActionWidgetId = null },
                         onAddProgress = { delta ->
                             viewModel.addReadingStreakProgress(streakWidget, delta)
@@ -746,6 +765,7 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             applySystemBarVisibility(hideStatusBar = true)
+            viewModel.refreshStatus()
         }
     }
 

@@ -194,7 +194,11 @@ data class CurrentlyReadingConfig(
     val timeLeftLabel: String = "15 min. to read",
     val progressPercent: Int = 20,
     val coverImagePath: String = "",
-    val grayscaleCover: Boolean = true
+    val grayscaleCover: Boolean = true,
+    val autoSyncReader: Boolean = true,
+    val bookFilePath: String = "",
+    val readerPackage: String = "",
+    val sourceLabel: String = ""
 )
 
 @Serializable
@@ -204,15 +208,25 @@ data class ReadingStreakConfig(
     val currentBookTitle: String = "",
     val readerPackage: String = "",
     val readerLabel: String = "",
-    val dailyLogs: Map<String, Int> = emptyMap()
+    val dailyLogs: Map<String, Int> = emptyMap(),
+    val autoSyncStats: Boolean = true,
+    val syncedDailyLogs: Map<String, Int> = emptyMap()
 ) {
-    fun todayAmount(today: LocalDate): Int = dailyLogs[today.toString()] ?: 0
+    fun amountOn(date: LocalDate): Int {
+        val key = date.toString()
+        val manual = (dailyLogs[key] ?: 0).coerceAtLeast(0)
+        val synced = if (autoSyncStats) (syncedDailyLogs[key] ?: 0).coerceAtLeast(0) else 0
+        return manual + synced
+    }
+
+    fun todayAmount(today: LocalDate): Int = amountOn(today)
 
     fun withAddedReading(delta: Int, today: LocalDate = LocalDate.now()): ReadingStreakConfig {
         val key = today.toString()
-        val nextVal = ((dailyLogs[key] ?: 0) + delta).coerceAtLeast(0)
+        val currentManual = (dailyLogs[key] ?: 0).coerceAtLeast(0)
+        val nextManual = (currentManual + delta).coerceAtLeast(0)
         val next = dailyLogs.toMutableMap()
-        next[key] = nextVal
+        if (nextManual == 0) next.remove(key) else next[key] = nextManual
         return copy(dailyLogs = next)
     }
 
@@ -220,7 +234,7 @@ data class ReadingStreakConfig(
         var streak = 0
         var cursor = today
         for (i in 0 until 365) {
-            val amt = dailyLogs[cursor.toString()] ?: 0
+            val amt = amountOn(cursor)
             if (amt > 0) {
                 streak++
             } else if (i == 0) {

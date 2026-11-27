@@ -76,13 +76,24 @@ class EsterDatabase(
                 goal_unit TEXT NOT NULL,
                 current_book_title TEXT NOT NULL,
                 reader_package TEXT NOT NULL,
-                reader_label TEXT NOT NULL
+                reader_label TEXT NOT NULL,
+                auto_sync INTEGER NOT NULL DEFAULT 1
             )
             """.trimIndent()
         )
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS reading_logs (
+                widget_id TEXT NOT NULL,
+                date_iso TEXT NOT NULL,
+                amount INTEGER NOT NULL,
+                PRIMARY KEY (widget_id, date_iso)
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS reading_synced_logs (
                 widget_id TEXT NOT NULL,
                 date_iso TEXT NOT NULL,
                 amount INTEGER NOT NULL,
@@ -99,7 +110,11 @@ class EsterDatabase(
                 time_left TEXT NOT NULL,
                 progress_percent INTEGER NOT NULL,
                 cover_path TEXT NOT NULL,
-                grayscale_cover INTEGER NOT NULL
+                grayscale_cover INTEGER NOT NULL,
+                auto_sync INTEGER NOT NULL DEFAULT 1,
+                book_path TEXT NOT NULL DEFAULT '',
+                reader_package TEXT NOT NULL DEFAULT '',
+                source_label TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -107,6 +122,27 @@ class EsterDatabase(
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         onCreate(db)
+        ensureColumn(db, "reading_goals", "auto_sync", "INTEGER NOT NULL DEFAULT 1")
+        ensureColumn(db, "currently_reading", "auto_sync", "INTEGER NOT NULL DEFAULT 1")
+        ensureColumn(db, "currently_reading", "book_path", "TEXT NOT NULL DEFAULT ''")
+        ensureColumn(db, "currently_reading", "reader_package", "TEXT NOT NULL DEFAULT ''")
+        ensureColumn(db, "currently_reading", "source_label", "TEXT NOT NULL DEFAULT ''")
+    }
+
+    private fun ensureColumn(db: SQLiteDatabase, table: String, column: String, definition: String) {
+        val exists = db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            var found = false
+            while (c.moveToNext()) {
+                if (c.getString(1).equals(column, ignoreCase = true)) {
+                    found = true
+                    break
+                }
+            }
+            found
+        }
+        if (!exists) {
+            db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
+        }
     }
 
     fun databaseFile(): File = context.getDatabasePath(dbName)
@@ -230,6 +266,7 @@ class EsterDatabase(
                 put("current_book_title", cfg.currentBookTitle)
                 put("reader_package", cfg.readerPackage)
                 put("reader_label", cfg.readerLabel)
+                put("auto_sync", if (cfg.autoSyncStats) 1 else 0)
             }
             db.insertWithOnConflict("reading_goals", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
             db.delete("reading_logs", "widget_id = ?", arrayOf(widgetId))
@@ -243,6 +280,17 @@ class EsterDatabase(
                     db.insertWithOnConflict("reading_logs", null, logCv, SQLiteDatabase.CONFLICT_REPLACE)
                 }
             }
+            db.delete("reading_synced_logs", "widget_id = ?", arrayOf(widgetId))
+            for ((dateIso, amt) in cfg.syncedDailyLogs) {
+                if (amt > 0) {
+                    val logCv = ContentValues().apply {
+                        put("widget_id", widgetId)
+                        put("date_iso", dateIso)
+                        put("amount", amt)
+                    }
+                    db.insertWithOnConflict("reading_synced_logs", null, logCv, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -254,7 +302,7 @@ class EsterDatabase(
         val db = readableDatabase
         var loaded: ReadingStreakConfig? = null
         db.rawQuery(
-            "SELECT daily_goal, goal_unit, current_book_title, reader_package, reader_label FROM reading_goals WHERE widget_id = ?",
+            "SELECT daily_goal, goal_unit, current_book_title, reader_package, reader_label, auto_sync FROM reading_goals WHERE widget_id = ?",
             arrayOf(widgetId)
         ).use { c ->
             if (c.moveToFirst()) {
@@ -263,7 +311,8 @@ class EsterDatabase(
                     goalUnit = c.getString(1),
                     currentBookTitle = c.getString(2),
                     readerPackage = c.getString(3),
-                    readerLabel = c.getString(4)
+                    readerLabel = c.getString(4),
+                    autoSyncStats = c.getInt(5) != 0
                 )
             }
         }
@@ -277,7 +326,16 @@ class EsterDatabase(
                 logs[c.getString(0)] = c.getInt(1)
             }
         }
-        return base.copy(dailyLogs = logs)
+        val syncedLogs = mutableMapOf<String, Int>()
+        db.rawQuery(
+            "SELECT date_iso, amount FROM reading_synced_logs WHERE widget_id = ?",
+            arrayOf(widgetId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                syncedLogs[c.getString(0)] = c.getInt(1)
+            }
+        }
+        return base.copy(dailyLogs = logs, syncedDailyLogs = syncedLogs)
     }
 
     @Synchronized
@@ -290,6 +348,10 @@ class EsterDatabase(
             put("progress_percent", cfg.progressPercent)
             put("cover_path", cfg.coverImagePath)
             put("grayscale_cover", if (cfg.grayscaleCover) 1 else 0)
+            put("auto_sync", if (cfg.autoSyncReader) 1 else 0)
+            put("book_path", cfg.bookFilePath)
+            put("reader_package", cfg.readerPackage)
+            put("source_label", cfg.sourceLabel)
         }
         writableDatabase.insertWithOnConflict("currently_reading", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -297,7 +359,7 @@ class EsterDatabase(
     @Synchronized
     fun loadCurrentlyReading(widgetId: String): CurrentlyReadingConfig? {
         readableDatabase.rawQuery(
-            "SELECT book_title, author, time_left, progress_percent, cover_path, grayscale_cover FROM currently_reading WHERE widget_id = ?",
+            "SELECT book_title, author, time_left, progress_percent, cover_path, grayscale_cover, auto_sync, book_path, reader_package, source_label FROM currently_reading WHERE widget_id = ?",
             arrayOf(widgetId)
         ).use { c ->
             if (c.moveToFirst()) {
@@ -307,7 +369,11 @@ class EsterDatabase(
                     timeLeftLabel = c.getString(2),
                     progressPercent = c.getInt(3),
                     coverImagePath = c.getString(4),
-                    grayscaleCover = c.getInt(5) != 0
+                    grayscaleCover = c.getInt(5) != 0,
+                    autoSyncReader = c.getInt(6) != 0,
+                    bookFilePath = c.getString(7).orEmpty(),
+                    readerPackage = c.getString(8).orEmpty(),
+                    sourceLabel = c.getString(9).orEmpty()
                 )
             }
         }
@@ -335,6 +401,7 @@ class EsterDatabase(
             db.delete("streaks", "widget_id = ?", arrayOf(widgetId))
             db.delete("reading_goals", "widget_id = ?", arrayOf(widgetId))
             db.delete("reading_logs", "widget_id = ?", arrayOf(widgetId))
+            db.delete("reading_synced_logs", "widget_id = ?", arrayOf(widgetId))
             db.delete("currently_reading", "widget_id = ?", arrayOf(widgetId))
             db.setTransactionSuccessful()
         } finally {
@@ -405,7 +472,7 @@ class EsterDatabase(
         }
         val habits = count("habits")
         val streaks = count("streaks")
-        val logs = count("habit_logs") + count("reading_logs")
+        val logs = count("habit_logs") + count("reading_logs") + count("reading_synced_logs")
         return "$habits habits · $streaks streaks · $logs daily logs"
     }
 
@@ -494,7 +561,7 @@ class EsterDatabase(
 
     companion object {
         const val DB_NAME = "ester_data.db"
-        const val DB_VERSION = 1
+        const val DB_VERSION = 2
         private const val SQLITE_MAGIC = "SQLite format 3\u0000"
     }
 }

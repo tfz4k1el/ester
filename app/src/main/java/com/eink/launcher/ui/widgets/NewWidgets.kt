@@ -268,9 +268,15 @@ fun PhotoWidget(
 ) {
     val cfg = widget.photoConfig ?: PhotoConfig()
     val cardShape = LocalEInkShapes.current.cardCorner
-    val path = cfg.imagePaths.getOrNull(
-        if (cfg.imagePaths.isEmpty()) 0 else Math.floorMod(cfg.currentIndex, cfg.imagePaths.size)
-    ).orEmpty()
+    val path = remember(cfg.imagePaths, cfg.currentIndex) {
+        if (cfg.imagePaths.isEmpty()) {
+            ""
+        } else {
+            val candidate = cfg.imagePaths[Math.floorMod(cfg.currentIndex, cfg.imagePaths.size)]
+            if (java.io.File(candidate).exists()) candidate
+            else cfg.imagePaths.firstOrNull { java.io.File(it).exists() } ?: candidate
+        }
+    }
 
     val bitmap = remember(path) {
         BitmapHelper.decodeSampledBitmap(path, maxWidthPx = 1024, maxHeightPx = 1024)
@@ -636,11 +642,11 @@ fun ReadingStreakWidget(
     }
 
     val progress = (todayAmt.toFloat() / dailyGoal.toFloat()).coerceIn(0f, 1f)
-    val weeklyValues = remember(cfg.dailyLogs, isPreview, today) {
+    val weeklyValues = remember(cfg.dailyLogs, cfg.syncedDailyLogs, cfg.autoSyncStats, isPreview, today) {
         if (isPreview) {
             listOf(20, 45, 30, 50, 40, 25, 35)
         } else {
-            (6 downTo 0).map { i -> cfg.dailyLogs[today.minusDays(i.toLong()).toString()] ?: 0 }
+            (6 downTo 0).map { i -> cfg.amountOn(today.minusDays(i.toLong())) }
         }
     }
     val weeklyTotal = weeklyValues.sum()

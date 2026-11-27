@@ -681,6 +681,11 @@ fun QuickTileSettingsDialog(
 fun ReadingStreakSettingsDialog(
     widget: WidgetItem,
     installedApps: List<AppEntry>,
+    hasAllFilesAccess: Boolean = true,
+    hasUsageStatsAccess: Boolean = true,
+    onGrantAllFilesAccess: () -> Unit = {},
+    onGrantUsageStatsAccess: () -> Unit = {},
+    onSyncNow: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (WidgetItem) -> Unit
 ) {
@@ -690,6 +695,7 @@ fun ReadingStreakSettingsDialog(
     var goalStr by remember(widget.id, initial.dailyGoal) { mutableStateOf(initial.dailyGoal.toString()) }
     var unit by remember(widget.id, initial.goalUnit) { mutableStateOf(initial.goalUnit) }
     var bookTitle by remember(widget.id, initial.currentBookTitle) { mutableStateOf(initial.currentBookTitle) }
+    var autoSync by remember(widget.id, initial.autoSyncStats) { mutableStateOf(initial.autoSyncStats) }
     var showReaderPicker by remember { mutableStateOf(false) }
 
     EInkDialogFrame(
@@ -703,10 +709,43 @@ fun ReadingStreakSettingsDialog(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            ToggleRow(
+                label = "Auto-sync KOReader & Usage Stats",
+                checked = autoSync,
+                onToggle = { autoSync = !autoSync }
+            )
+
+            if (autoSync) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!hasAllFilesAccess) {
+                        EInkButton(
+                            label = "Allow Files",
+                            onClick = onGrantAllFilesAccess,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (!hasUsageStatsAccess) {
+                        EInkButton(
+                            label = "Allow Usage",
+                            onClick = onGrantUsageStatsAccess,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    EInkButton(
+                        label = "Sync Now",
+                        onClick = onSyncNow,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 EInkText("Default Reader App", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold))
                 EInkButton(
-                    label = if (readerLabel.isNotBlank()) "Reader: $readerLabel" else "Select Default Reader App",
+                    label = if (readerLabel.isNotBlank()) "Reader: $readerLabel" else "Auto / Select Reader App",
                     onClick = { showReaderPicker = !showReaderPicker },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -787,6 +826,7 @@ fun ReadingStreakSettingsDialog(
                     filled = true,
                     onClick = {
                         val goal = (goalStr.toIntOrNull() ?: 30).coerceAtLeast(1)
+                        val unitChanged = unit != initial.goalUnit
                         onSave(
                             widget.copy(
                                 readingStreakConfig = initial.copy(
@@ -794,7 +834,9 @@ fun ReadingStreakSettingsDialog(
                                     readerLabel = readerLabel,
                                     dailyGoal = goal,
                                     goalUnit = unit,
-                                    currentBookTitle = bookTitle.trim()
+                                    currentBookTitle = bookTitle.trim(),
+                                    autoSyncStats = autoSync,
+                                    syncedDailyLogs = if (unitChanged) emptyMap() else initial.syncedDailyLogs
                                 )
                             )
                         )
@@ -809,6 +851,13 @@ fun ReadingStreakSettingsDialog(
 @Composable
 fun ReadingStreakActionDialog(
     widget: WidgetItem,
+    defaultReaderPackage: String = "",
+    defaultReaderLabel: String = "",
+    hasAllFilesAccess: Boolean = true,
+    hasUsageStatsAccess: Boolean = true,
+    onGrantAllFilesAccess: () -> Unit = {},
+    onGrantUsageStatsAccess: () -> Unit = {},
+    onSyncNow: () -> Unit = {},
     onDismiss: () -> Unit,
     onAddProgress: (Int) -> Unit,
     onLaunchReader: (String) -> Unit,
@@ -817,7 +866,10 @@ fun ReadingStreakActionDialog(
     val cfg = widget.readingStreakConfig ?: ReadingStreakConfig()
     val today = remember { LocalDate.now() }
     val todayAmt = cfg.todayAmount(today)
+    val todayManual = cfg.dailyLogs[today.toString()] ?: 0
     val streak = cfg.calculateStreak(today)
+    val resolvedPkg = cfg.readerPackage.ifBlank { defaultReaderPackage }
+    val resolvedLabel = cfg.readerLabel.ifBlank { defaultReaderLabel }.ifBlank { "Reader" }
 
     EInkDialogFrame(
         title = "Reading Streaks",
@@ -832,6 +884,28 @@ fun ReadingStreakActionDialog(
                 style = EInkTypography.Body
             )
 
+            if (cfg.autoSyncStats && (!hasAllFilesAccess || !hasUsageStatsAccess)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!hasAllFilesAccess) {
+                        EInkButton(
+                            label = "Grant Files Access",
+                            onClick = onGrantAllFilesAccess,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (!hasUsageStatsAccess) {
+                        EInkButton(
+                            label = "Grant Usage Access",
+                            onClick = onGrantUsageStatsAccess,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
             EInkText("Log Today's Reading", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -842,21 +916,29 @@ fun ReadingStreakActionDialog(
                 EInkButton(label = "+30 ${cfg.goalUnit}", filled = true, onClick = { onAddProgress(30) }, modifier = Modifier.weight(1f))
             }
 
-            if (todayAmt > 0) {
+            if (todayManual > 0) {
                 EInkButton(
-                    label = "Undo (-10 ${cfg.goalUnit})",
+                    label = "Undo Manual (-10 ${cfg.goalUnit})",
                     onClick = { onAddProgress(-10) },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
 
-            if (cfg.readerPackage.isNotBlank()) {
+            if (cfg.autoSyncStats) {
                 EInkButton(
-                    label = "Open ${cfg.readerLabel.ifBlank { "Reader" }}",
+                    label = "Sync KOReader / Usage Now",
+                    onClick = onSyncNow,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (resolvedPkg.isNotBlank()) {
+                EInkButton(
+                    label = "Open $resolvedLabel",
                     filled = true,
                     onClick = {
                         onDismiss()
-                        onLaunchReader(cfg.readerPackage)
+                        onLaunchReader(resolvedPkg)
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1243,6 +1325,9 @@ fun StreakSettingsDialog(
 fun CurrentlyReadingSettingsDialog(
     widget: WidgetItem,
     pickedCoverPath: String?,
+    hasAllFilesAccess: Boolean = true,
+    onGrantAllFilesAccess: () -> Unit = {},
+    onSyncNow: () -> Unit = {},
     onConsumePickedCover: () -> Unit,
     onPickCoverFromGallery: () -> Unit,
     onCleanupRemovedCovers: (Collection<String>) -> Unit,
@@ -1250,13 +1335,14 @@ fun CurrentlyReadingSettingsDialog(
     onSave: (WidgetItem) -> Unit
 ) {
     val initial = widget.currentlyReadingConfig ?: CurrentlyReadingConfig()
-    var bookTitle by remember(widget.id) { mutableStateOf(initial.bookTitle) }
-    var author by remember(widget.id) { mutableStateOf(initial.author) }
-    var timeLeftLabel by remember(widget.id) { mutableStateOf(initial.timeLeftLabel) }
-    var progressPercent by remember(widget.id) { mutableIntStateOf(initial.progressPercent.coerceIn(0, 100)) }
-    var coverPath by remember(widget.id) { mutableStateOf(initial.coverImagePath) }
+    var bookTitle by remember(widget.id, initial.bookTitle) { mutableStateOf(initial.bookTitle) }
+    var author by remember(widget.id, initial.author) { mutableStateOf(initial.author) }
+    var timeLeftLabel by remember(widget.id, initial.timeLeftLabel) { mutableStateOf(initial.timeLeftLabel) }
+    var progressPercent by remember(widget.id, initial.progressPercent) { mutableIntStateOf(initial.progressPercent.coerceIn(0, 100)) }
+    var coverPath by remember(widget.id, initial.coverImagePath) { mutableStateOf(initial.coverImagePath) }
     var addedTempCovers by remember(widget.id) { mutableStateOf<List<String>>(emptyList()) }
-    var grayscaleCover by remember(widget.id) { mutableStateOf(initial.grayscaleCover) }
+    var grayscaleCover by remember(widget.id, initial.grayscaleCover) { mutableStateOf(initial.grayscaleCover) }
+    var autoSyncReader by remember(widget.id, initial.autoSyncReader) { mutableStateOf(initial.autoSyncReader) }
 
     LaunchedEffect(pickedCoverPath) {
         if (!pickedCoverPath.isNullOrBlank()) {
@@ -1282,6 +1368,38 @@ fun CurrentlyReadingSettingsDialog(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            ToggleRow(
+                label = "Auto-sync KOReader / NeoReader",
+                checked = autoSyncReader,
+                onToggle = { autoSyncReader = !autoSyncReader }
+            )
+
+            if (autoSyncReader) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!hasAllFilesAccess) {
+                        EInkButton(
+                            label = "Grant Files Access",
+                            onClick = onGrantAllFilesAccess,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    EInkButton(
+                        label = "Sync Now",
+                        onClick = onSyncNow,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (initial.sourceLabel.isNotBlank()) {
+                    EInkText(
+                        text = "Synced from ${initial.sourceLabel}",
+                        style = EInkTypography.Caption
+                    )
+                }
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 EInkText("Book Title", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold))
                 EInkTextInput(
@@ -1359,7 +1477,10 @@ fun CurrentlyReadingSettingsDialog(
                     filled = true,
                     onClick = {
                         val unusedTemp = addedTempCovers.filter { it != coverPath }
-                        val oldToDelete = if (initial.coverImagePath.isNotBlank() && initial.coverImagePath != coverPath) {
+                        val oldToDelete = if (initial.coverImagePath.isNotBlank() &&
+                            initial.coverImagePath != coverPath &&
+                            !initial.coverImagePath.contains("/book_covers/")
+                        ) {
                             listOf(initial.coverImagePath) + unusedTemp
                         } else {
                             unusedTemp
@@ -1371,13 +1492,14 @@ fun CurrentlyReadingSettingsDialog(
                         onSave(
                             widget.copy(
                                 title = cleanTitle,
-                                currentlyReadingConfig = CurrentlyReadingConfig(
+                                currentlyReadingConfig = initial.copy(
                                     bookTitle = cleanTitle,
                                     author = author.trim(),
                                     timeLeftLabel = timeLeftLabel.trim(),
                                     progressPercent = progressPercent.coerceIn(0, 100),
                                     coverImagePath = coverPath,
-                                    grayscaleCover = grayscaleCover
+                                    grayscaleCover = grayscaleCover,
+                                    autoSyncReader = autoSyncReader
                                 )
                             )
                         )
