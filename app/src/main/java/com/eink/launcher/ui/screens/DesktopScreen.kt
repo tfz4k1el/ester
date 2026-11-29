@@ -28,8 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,6 +62,7 @@ import com.eink.launcher.ui.components.WifiIcon
 import com.eink.launcher.ui.theme.EInkColors
 import com.eink.launcher.ui.theme.EInkTypography
 import com.eink.launcher.ui.theme.LocalEInkShapes
+import com.eink.launcher.ui.theme.LocalEInkThemeConfig
 import com.eink.launcher.ui.widgets.AndroidWidgetContainer
 import com.eink.launcher.ui.widgets.AppShortcutWidget
 import com.eink.launcher.ui.widgets.CalendarWidget
@@ -99,7 +98,6 @@ fun DesktopScreen(
     quickTileStatusMap: Map<QuickTileType, QuickTileStatus> = emptyMap(),
     wallpaper: WallpaperConfig = WallpaperConfig(),
     showAppLabels: Boolean = true,
-    monochromeBlackIcons: Boolean = true,
     transparentWidgets: Boolean = false,
     appIconLoader: ((String) -> ImageBitmap?)? = null,
     onOpenEsterMenu: () -> Unit = {},
@@ -118,9 +116,7 @@ fun DesktopScreen(
         maxWidthPx = 1600,
         maxHeightPx = 1600
     )
-    val grayscaleFilter = remember(wallpaper.grayscale) {
-        if (wallpaper.grayscale) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
-    }
+    val grayscaleFilter = LocalEInkThemeConfig.current.grayscaleFilter
     val swipeThresholdPx = with(LocalDensity.current) { 32.dp.toPx() }
     val cardShape = LocalEInkShapes.current.cardCorner
     val currentPageState by rememberUpdatedState(safePage)
@@ -342,8 +338,7 @@ fun DesktopScreen(
                                         title = widget.title,
                                         packageName = widget.shortcutPackage,
                                         appIcon = appIconLoader?.invoke(widget.shortcutPackage),
-                                        showLabel = showAppLabels,
-                                        monochromeTint = monochromeBlackIcons
+                                        showLabel = showAppLabels
                                     )
                                     WidgetType.ANDROID_WIDGET -> {
                                         if (hostManager != null) {

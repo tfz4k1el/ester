@@ -266,8 +266,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val iconPackId = state.layout.themeSettings.iconPackPackage
-                val monoIcons = state.layout.themeSettings.monochromeBlackIcons
                 val transparentWidgets = state.layout.themeSettings.transparentWidgetBackground
                 val appsByPkg = remember(state.apps) { state.apps.associateBy { it.packageName } }
                 val rootInsetsMod = Modifier.fillMaxSize().navigationBarsPadding()
@@ -280,7 +278,6 @@ class MainActivity : ComponentActivity() {
                         quickTileStatusMap = state.quickTileStatusMap,
                         wallpaper = state.layout.wallpaper,
                         showAppLabels = state.layout.themeSettings.showAppLabels,
-                        monochromeBlackIcons = false,
                         transparentWidgets = transparentWidgets,
                         deviceStatus = state.deviceStatus,
                         currentPage = state.currentPage,
@@ -290,9 +287,7 @@ class MainActivity : ComponentActivity() {
                             val entry = appsByPkg[pkg]
                             viewModel.iconManager.loadAppIcon(
                                 packageName = pkg,
-                                activityName = entry?.activityName.orEmpty(),
-                                iconPackId = iconPackId,
-                                monochromeBlackIcons = monoIcons
+                                activityName = entry?.activityName.orEmpty()
                             )
                         },
                         onPageChange = { viewModel.setPage(it) },
@@ -343,9 +338,7 @@ class MainActivity : ComponentActivity() {
                         iconLoader = { app ->
                             viewModel.iconManager.loadAppIcon(
                                 packageName = app.packageName,
-                                activityName = app.activityName,
-                                iconPackId = iconPackId,
-                                monochromeBlackIcons = monoIcons
+                                activityName = app.activityName
                             )
                         },
                         onDismiss = { showAllApps = false },
@@ -386,7 +379,6 @@ class MainActivity : ComponentActivity() {
                         pageIndicatorStyle = state.layout.grid.pageIndicatorStyle,
                         showStatusBar = state.layout.grid.showCustomStatusBar,
                         themeSettings = state.layout.themeSettings,
-                        availableIconPacks = state.iconPacks,
                         onDismiss = { showLauncherSettings = false },
                         onRequestAddFont = {
                             fontPickerLauncher.launch(arrayOf("*/*"))
@@ -433,9 +425,7 @@ class MainActivity : ComponentActivity() {
                         appIconLoader = { app ->
                             viewModel.iconManager.loadAppIcon(
                                 packageName = app.packageName,
-                                activityName = app.activityName,
-                                iconPackId = iconPackId,
-                                monochromeBlackIcons = monoIcons
+                                activityName = app.activityName
                             )
                         },
                         widgetPreviewLoader = { provider ->

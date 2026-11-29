@@ -28,8 +28,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -59,6 +57,7 @@ import com.eink.launcher.ui.components.EInkText
 import com.eink.launcher.ui.theme.EInkColors
 import com.eink.launcher.ui.theme.EInkTypography
 import com.eink.launcher.ui.theme.LocalEInkShapes
+import com.eink.launcher.ui.theme.LocalEInkThemeConfig
 import java.time.LocalDate
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -279,9 +278,7 @@ fun PhotoWidget(
     }
 
     val bitmap = BitmapHelper.rememberSampledBitmap(path, maxWidthPx = 1024, maxHeightPx = 1024)
-    val grayscaleFilter = remember(cfg.grayscale) {
-        if (cfg.grayscale) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
-    }
+    val grayscaleFilter = LocalEInkThemeConfig.current.grayscaleFilter
 
     if (bitmap != null) {
         Image(
@@ -478,8 +475,8 @@ fun QuickTileWidget(
             .padding(horizontal = 4.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
-        val labelSpace = if (showLabel) 20.dp else 0.dp
-        val iconSize = min(maxWidth - 10.dp, maxHeight - labelSpace - 6.dp).coerceIn(22.dp, 54.dp)
+        val labelSpace = if (showLabel) 18.dp else 0.dp
+        val iconSize = min(maxWidth - 8.dp, maxHeight - labelSpace - 4.dp).coerceAtLeast(28.dp)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -490,7 +487,7 @@ fun QuickTileWidget(
                 size = iconSize
             )
             if (showLabel) {
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(2.dp))
                 EInkText(
                     text = if (status.stateText.isNotBlank() && this@BoxWithConstraints.maxHeight >= 86.dp) "$label · ${status.stateText}" else label,
                     style = EInkTypography.Caption.copy(
@@ -506,15 +503,15 @@ fun QuickTileWidget(
 }
 
 @Composable
-fun QuickTileIcon(type: QuickTileType, color: Color, size: Dp = 20.dp) {
+fun QuickTileIcon(type: QuickTileType, color: Color, size: Dp = 24.dp) {
     Canvas(modifier = Modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val stroke = 1.6.dp.toPx()
+        val stroke = (this.size.minDimension * 0.082f).coerceAtLeast(2.2.dp.toPx())
         when (type) {
             QuickTileType.WIFI -> {
                 val cx = w / 2f
-                val by = h * 0.82f
+                val by = h * 0.80f
                 for (r in listOf(w * 0.44f, w * 0.27f)) {
                     drawArc(
                         color = color,
@@ -526,7 +523,7 @@ fun QuickTileIcon(type: QuickTileType, color: Color, size: Dp = 20.dp) {
                         style = Stroke(width = stroke, cap = StrokeCap.Round)
                     )
                 }
-                drawCircle(color, radius = 1.5.dp.toPx(), center = Offset(cx, by))
+                drawCircle(color, radius = stroke * 0.85f, center = Offset(cx, by))
             }
             QuickTileType.BLUETOOTH -> {
                 val path = Path().apply {
@@ -822,31 +819,6 @@ fun StreakWidget(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)
         ) {
-            if (!compact || visibleItems.size <= 1) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Canvas(modifier = Modifier.size(12.dp)) {
-                        val w = size.width
-                        val h = size.height
-                        val flame = Path().apply {
-                            moveTo(w * 0.52f, h * 0.08f)
-                            lineTo(w * 0.84f, h * 0.54f)
-                            lineTo(w * 0.50f, h * 0.92f)
-                            lineTo(w * 0.16f, h * 0.54f)
-                            close()
-                        }
-                        drawPath(flame, color = EInkColors.Black, style = Stroke(width = 1.4.dp.toPx(), join = StrokeJoin.Round))
-                    }
-                    EInkText(
-                        text = "streaks",
-                        style = EInkTypography.CardTitle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                        maxLines = 1
-                    )
-                }
-            }
-
             if (visibleItems.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -990,29 +962,24 @@ fun CurrentlyReadingWidget(
 
     val title: String
     val author: String
-    val timeLeft: String
     val progress: Float
     val coverPath: String
 
     if (isPreview) {
         title = "In a Grove"
         author = "Ryunosuke Akutagawa"
-        timeLeft = "15 min. to read"
         progress = 0.20f
         coverPath = ""
     } else {
         title = cfg.bookTitle.ifBlank { "Untitled Book" }
         author = cfg.author
-        timeLeft = cfg.timeLeftLabel
         progress = (cfg.progressPercent / 100f).coerceIn(0f, 1f)
         coverPath = cfg.coverImagePath
     }
 
     val pct = (progress * 100f).roundToInt().coerceIn(0, 100)
     val coverBitmap = BitmapHelper.rememberSampledBitmap(coverPath, maxWidthPx = 420, maxHeightPx = 620)
-    val grayscaleFilter = remember(cfg.grayscaleCover) {
-        if (cfg.grayscaleCover) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null
-    }
+    val grayscaleFilter = LocalEInkThemeConfig.current.grayscaleFilter
     val smallShape = LocalEInkShapes.current.smallBoxCorner
 
     BoxWithConstraints(
@@ -1089,17 +1056,6 @@ fun CurrentlyReadingWidget(
                         text = author,
                         style = EInkTypography.Caption.copy(
                             fontSize = if (compact) 11.sp else 12.sp,
-                            color = EInkColors.MidGray
-                        ),
-                        maxLines = 1
-                    )
-                }
-                if (timeLeft.isNotBlank()) {
-                    Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-                    EInkText(
-                        text = timeLeft,
-                        style = EInkTypography.Caption.copy(
-                            fontSize = 11.sp,
                             color = EInkColors.MidGray
                         ),
                         maxLines = 1

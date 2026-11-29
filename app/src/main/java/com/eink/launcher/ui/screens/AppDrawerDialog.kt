@@ -414,6 +414,7 @@ fun AppIconView(
     modifier: Modifier = Modifier
 ) {
     val smallShape = LocalEInkShapes.current.smallBoxCorner
+    val grayscaleFilter = LocalEInkThemeConfig.current.grayscaleFilter
     if (icon != null) {
         Image(
             bitmap = icon,
@@ -421,7 +422,8 @@ fun AppIconView(
             modifier = modifier
                 .size(sizeDp)
                 .clip(smallShape),
-            contentScale = ContentScale.Fit
+            contentScale = ContentScale.Fit,
+            colorFilter = grayscaleFilter
         )
     } else {
         Box(

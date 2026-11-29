@@ -58,7 +58,6 @@ fun GridSettingsDialog(
     var refreshFlash by remember { mutableStateOf(grid.fullRefreshFlash) }
 
     var scaleMode by remember { mutableStateOf(wallpaper.scaleMode) }
-    var grayscale by remember { mutableStateOf(wallpaper.grayscale) }
     var dimPercent by remember {
         mutableIntStateOf(((wallpaper.dimAlpha * 100f).roundToInt() / 20) * 20)
     }
@@ -119,11 +118,6 @@ fun GridSettingsDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                ToggleRow(
-                    label = "E-Ink Grayscale Wallpaper",
-                    checked = grayscale,
-                    onToggle = { grayscale = !grayscale }
-                )
                 EInkStepper(
                     label = "White Wash (Readability)",
                     value = dimPercent.coerceIn(0, 80),
@@ -182,7 +176,6 @@ fun GridSettingsDialog(
                             ),
                             wallpaper.copy(
                                 scaleMode = scaleMode,
-                                grayscale = grayscale,
                                 dimAlpha = (dimPercent / 100f).coerceIn(0f, 0.8f)
                             )
                         )

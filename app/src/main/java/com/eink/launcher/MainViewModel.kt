@@ -28,7 +28,6 @@ import com.eink.launcher.model.DeviceStatus
 import com.eink.launcher.model.GridConfig
 import com.eink.launcher.model.HabitConfig
 import com.eink.launcher.model.HabitStatus
-import com.eink.launcher.model.IconPackInfo
 import com.eink.launcher.model.LauncherThemeSettings
 import com.eink.launcher.model.PageIndicatorStyle
 import com.eink.launcher.model.PersistedLauncherData
@@ -92,7 +91,6 @@ data class LauncherUiState(
     val deviceStatus: DeviceStatus = DeviceStatus(),
     val apps: List<AppEntry> = emptyList(),
     val androidProviders: List<InstalledWidgetProvider> = emptyList(),
-    val iconPacks: List<IconPackInfo> = emptyList(),
     val isDefaultHome: Boolean = false,
     val weatherDataMap: Map<String, WeatherData> = emptyMap(),
     val quickTileStatusMap: Map<QuickTileType, QuickTileStatus> = emptyMap(),
@@ -203,13 +201,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val grid = _uiState.value.layout.grid
             val apps = appRepo.loadLaunchableApps()
             val providers = hostManager.getInstalledProviders(grid.columns, grid.rows)
-            val packs = iconManager.getInstalledIconPacks()
             val isHome = appRepo.isDefaultLauncher()
             _uiState.update {
                 it.copy(
                     apps = apps,
                     androidProviders = providers,
-                    iconPacks = packs,
                     isDefaultHome = isHome
                 )
             }

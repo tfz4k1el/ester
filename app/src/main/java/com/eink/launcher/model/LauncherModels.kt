@@ -272,8 +272,7 @@ data class CustomFontEntry(
 data class LauncherThemeSettings(
     val textScale: Float = 1.0f,
     val iconSizeDp: Int = 44,
-    val iconPackPackage: String = "",
-    val monochromeBlackIcons: Boolean = true,
+    val globalGrayscale: Boolean = true,
     val showAppLabels: Boolean = true,
     val customFontPath: String = "",
     val customFontName: String = "System Default",
@@ -332,11 +331,6 @@ data class AppEntry(
     val label: String,
     val packageName: String,
     val activityName: String
-)
-
-data class IconPackInfo(
-    val id: String,
-    val label: String
 )
 
 data class DeviceStatus(

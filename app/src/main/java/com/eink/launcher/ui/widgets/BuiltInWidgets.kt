@@ -358,12 +358,12 @@ fun AppShortcutWidget(
     packageName: String,
     appIcon: ImageBitmap? = null,
     showLabel: Boolean = true,
-    monochromeTint: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val badge = remember(title, packageName) {
         title.ifBlank { packageName }.trim().take(2).uppercase()
     }
+    val grayscaleFilter = com.eink.launcher.ui.theme.LocalEInkThemeConfig.current.grayscaleFilter
 
     BoxWithConstraints(
         modifier = modifier
@@ -384,7 +384,7 @@ fun AppShortcutWidget(
                     contentDescription = title,
                     modifier = Modifier.size(iconSize),
                     contentScale = ContentScale.Fit,
-                    colorFilter = if (monochromeTint) ColorFilter.tint(EInkColors.Black) else null
+                    colorFilter = grayscaleFilter
                 )
             } else {
                 EInkText(

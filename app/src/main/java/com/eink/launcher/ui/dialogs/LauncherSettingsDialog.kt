@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eink.launcher.BuildConfig
 import com.eink.launcher.model.CustomFontEntry
-import com.eink.launcher.model.IconPackInfo
 import com.eink.launcher.model.LauncherThemeSettings
 import com.eink.launcher.model.PageIndicatorStyle
 import com.eink.launcher.ui.components.CloseIcon
@@ -57,7 +56,6 @@ fun LauncherSettingsDialog(
     pageIndicatorStyle: PageIndicatorStyle,
     showStatusBar: Boolean,
     themeSettings: LauncherThemeSettings,
-    availableIconPacks: List<IconPackInfo>,
     onDismiss: () -> Unit,
     onRequestAddFont: () -> Unit,
     onRemoveCustomFont: (CustomFontEntry) -> Unit,
@@ -81,12 +79,11 @@ fun LauncherSettingsDialog(
     var indicatorStyle by remember { mutableStateOf(pageIndicatorStyle) }
     var statusBarVisible by remember { mutableStateOf(showStatusBar) }
     var showLabels by remember { mutableStateOf(themeSettings.showAppLabels) }
-    var monoBlack by remember { mutableStateOf(themeSettings.monochromeBlackIcons) }
+    var globalGrayscale by remember { mutableStateOf(themeSettings.globalGrayscale) }
     var textScalePercent by remember {
         mutableIntStateOf(((themeSettings.textScale * 100f).roundToInt() / 10) * 10)
     }
     var iconSizeDp by remember { mutableIntStateOf(themeSettings.iconSizeDp) }
-    var iconPackPkg by remember { mutableStateOf(themeSettings.iconPackPackage) }
     var selectedFontPath by remember { mutableStateOf(themeSettings.customFontPath) }
     var selectedFontName by remember { mutableStateOf(themeSettings.customFontName) }
     var cornerRadiusDp by remember { mutableIntStateOf(themeSettings.cornerRadiusDp) }
@@ -158,8 +155,7 @@ fun LauncherSettingsDialog(
                             themeSettings.copy(
                                 textScale = textScalePercent / 100f,
                                 iconSizeDp = iconSizeDp,
-                                iconPackPackage = iconPackPkg,
-                                monochromeBlackIcons = monoBlack,
+                                globalGrayscale = globalGrayscale,
                                 showAppLabels = showLabels,
                                 customFontPath = selectedFontPath,
                                 customFontName = selectedFontName,
@@ -213,6 +209,11 @@ fun LauncherSettingsDialog(
                     checked = transparentWidgetBg,
                     onToggle = { transparentWidgetBg = !transparentWidgetBg }
                 )
+                SettingToggleRow(
+                    label = "Global E-Ink Grayscale",
+                    checked = globalGrayscale,
+                    onToggle = { globalGrayscale = !globalGrayscale }
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -264,25 +265,7 @@ fun LauncherSettingsDialog(
                 )
             }
 
-            // Section 3: Icons
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionLabel("Icon Pack")
-                SettingToggleRow(
-                    label = "Monochrome Black Icon Tint",
-                    checked = monoBlack,
-                    onToggle = { monoBlack = !monoBlack }
-                )
-                availableIconPacks.forEach { pack ->
-                    ChoiceChip(
-                        label = pack.label,
-                        selected = iconPackPkg == pack.id,
-                        onClick = { iconPackPkg = pack.id },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
-            // Section 4: Fonts
+            // Section 3: Fonts
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

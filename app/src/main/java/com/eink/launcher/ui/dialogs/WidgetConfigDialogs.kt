@@ -273,7 +273,6 @@ fun PhotoSettingsDialog(
     var paths by remember(widget.id) { mutableStateOf(initial.imagePaths) }
     var addedTempPaths by remember(widget.id) { mutableStateOf<List<String>>(emptyList()) }
     var fillCrop by remember(widget.id) { mutableStateOf(initial.fillCrop) }
-    var grayscale by remember(widget.id) { mutableStateOf(initial.grayscale) }
     val smallShape = LocalEInkShapes.current.smallBoxCorner
 
     LaunchedEffect(pickedPhotoPath) {
@@ -372,12 +371,6 @@ fun PhotoSettingsDialog(
                 )
             }
 
-            ToggleRow(
-                label = "E-Ink Grayscale",
-                checked = grayscale,
-                onToggle = { grayscale = !grayscale }
-            )
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -394,8 +387,7 @@ fun PhotoSettingsDialog(
                                 photoConfig = initial.copy(
                                     imagePaths = paths,
                                     currentIndex = 0,
-                                    fillCrop = fillCrop,
-                                    grayscale = grayscale
+                                    fillCrop = fillCrop
                                 )
                             )
                         )
@@ -1369,11 +1361,9 @@ fun CurrentlyReadingSettingsDialog(
     val initial = widget.currentlyReadingConfig ?: CurrentlyReadingConfig()
     var bookTitle by remember(widget.id, initial.bookTitle) { mutableStateOf(initial.bookTitle) }
     var author by remember(widget.id, initial.author) { mutableStateOf(initial.author) }
-    var timeLeftLabel by remember(widget.id, initial.timeLeftLabel) { mutableStateOf(initial.timeLeftLabel) }
     var progressPercent by remember(widget.id, initial.progressPercent) { mutableIntStateOf(initial.progressPercent.coerceIn(0, 100)) }
     var coverPath by remember(widget.id, initial.coverImagePath) { mutableStateOf(initial.coverImagePath) }
     var addedTempCovers by remember(widget.id) { mutableStateOf<List<String>>(emptyList()) }
-    var grayscaleCover by remember(widget.id, initial.grayscaleCover) { mutableStateOf(initial.grayscaleCover) }
     var autoSyncReader by remember(widget.id, initial.autoSyncReader) { mutableStateOf(initial.autoSyncReader) }
 
     LaunchedEffect(pickedCoverPath) {
@@ -1452,16 +1442,6 @@ fun CurrentlyReadingSettingsDialog(
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                EInkText("Time Left / Status Line", style = EInkTypography.Caption.copy(fontWeight = FontWeight.Bold))
-                EInkTextInput(
-                    value = timeLeftLabel,
-                    onValueChange = { timeLeftLabel = it },
-                    placeholder = "15 min. to read",
-                    singleLine = true
-                )
-            }
-
             EInkStepper(
                 label = "Progress",
                 value = progressPercent,
@@ -1488,15 +1468,6 @@ fun CurrentlyReadingSettingsDialog(
                         onClick = { coverPath = "" }
                     )
                 }
-            }
-
-            if (coverPath.isNotBlank()) {
-                ChoiceChip(
-                    label = if (grayscaleCover) "E-Ink Grayscale Cover: ON" else "E-Ink Grayscale Cover: OFF",
-                    selected = grayscaleCover,
-                    onClick = { grayscaleCover = !grayscaleCover },
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
 
             Row(
@@ -1527,10 +1498,8 @@ fun CurrentlyReadingSettingsDialog(
                                 currentlyReadingConfig = initial.copy(
                                     bookTitle = cleanTitle,
                                     author = author.trim(),
-                                    timeLeftLabel = timeLeftLabel.trim(),
                                     progressPercent = progressPercent.coerceIn(0, 100),
                                     coverImagePath = coverPath,
-                                    grayscaleCover = grayscaleCover,
                                     autoSyncReader = autoSyncReader
                                 )
                             )

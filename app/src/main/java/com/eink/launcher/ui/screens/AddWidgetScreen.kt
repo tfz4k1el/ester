@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,17 +19,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -55,11 +59,14 @@ import com.eink.launcher.ui.components.EInkCard
 import com.eink.launcher.ui.components.EInkDivider
 import com.eink.launcher.ui.components.EInkStatusBanner
 import com.eink.launcher.ui.components.EInkText
+import com.eink.launcher.ui.components.HorizontalScrollControls
 import com.eink.launcher.ui.components.LocalStatusBanner
 import com.eink.launcher.ui.dialogs.EInkTextInput
 import com.eink.launcher.ui.theme.EInkColors
 import com.eink.launcher.ui.theme.EInkTypography
 import com.eink.launcher.ui.theme.LocalEInkShapes
+import com.eink.launcher.ui.theme.LocalEInkThemeConfig
+import kotlinx.coroutines.launch
 import com.eink.launcher.ui.widgets.AppShortcutWidget
 import com.eink.launcher.ui.widgets.CalendarWidget
 import com.eink.launcher.ui.widgets.ClockWidget
@@ -95,6 +102,12 @@ fun AddWidgetScreen(
     var query by remember { mutableStateOf("") }
     val tabs = listOf("Built-in", "3rd-Party", "App Shortcuts")
     val smallShape = LocalEInkShapes.current.smallBoxCorner
+    val grayscaleFilter = LocalEInkThemeConfig.current.grayscaleFilter
+    val builtInListState = rememberLazyListState()
+    val providerListState = rememberLazyListState()
+    val appListState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var listViewportHeightPx by remember { mutableStateOf(600f) }
 
     val sampleWeatherData = remember {
         WeatherData(
@@ -199,228 +212,265 @@ fun AddWidgetScreen(
 
             EInkDivider(modifier = Modifier.padding(vertical = 10.dp))
 
-            when (tab) {
-                0 -> {
-                    val filteredSpecs = remember(builtInSpecs, query) {
-                        if (query.isBlank()) builtInSpecs
-                        else builtInSpecs.filter {
-                            it.type.displayName.contains(query, ignoreCase = true) ||
-                                it.subtitle.contains(query, ignoreCase = true)
-                        }
-                    }
-                    // Group half-width items into pairs, keeping full-width items on their own row
-                    val rows = remember(filteredSpecs) {
-                        val out = mutableListOf<List<BuiltInPreviewSpec>>()
-                        val pairBuffer = mutableListOf<BuiltInPreviewSpec>()
-                        for (spec in filteredSpecs) {
-                            if (spec.fullWidth) {
-                                if (pairBuffer.isNotEmpty()) {
-                                    out += pairBuffer.toList()
-                                    pairBuffer.clear()
-                                }
-                                out += listOf(spec)
-                            } else {
-                                pairBuffer += spec
-                                if (pairBuffer.size == 2) {
-                                    out += pairBuffer.toList()
-                                    pairBuffer.clear()
-                                }
-                            }
-                        }
-                        if (pairBuffer.isNotEmpty()) out += pairBuffer.toList()
-                        out
-                    }
+            val activeListState = when (tab) {
+                0 -> builtInListState
+                1 -> providerListState
+                else -> appListState
+            }
 
-                    if (rows.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            EInkText(
-                                text = "No matching built-in widgets.",
-                                style = EInkTypography.Body
-                            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (tab) {
+                    0 -> {
+                        val filteredSpecs = remember(builtInSpecs, query) {
+                            if (query.isBlank()) builtInSpecs
+                            else builtInSpecs.filter {
+                                it.type.displayName.contains(query, ignoreCase = true) ||
+                                    it.subtitle.contains(query, ignoreCase = true)
+                            }
                         }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentPadding = PaddingValues(bottom = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(rows) { rowSpecs ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    for (spec in rowSpecs) {
-                                        BuiltInPreviewTile(
-                                            spec = spec,
-                                            deviceStatus = deviceStatus,
-                                            sampleWeatherData = sampleWeatherData,
-                                            onClick = { onSelectBuiltIn(spec.type) },
-                                            modifier = Modifier.weight(1f)
-                                        )
+                        // Group half-width items into pairs, keeping full-width items on their own row
+                        val rows = remember(filteredSpecs) {
+                            val out = mutableListOf<List<BuiltInPreviewSpec>>()
+                            val pairBuffer = mutableListOf<BuiltInPreviewSpec>()
+                            for (spec in filteredSpecs) {
+                                if (spec.fullWidth) {
+                                    if (pairBuffer.isNotEmpty()) {
+                                        out += pairBuffer.toList()
+                                        pairBuffer.clear()
                                     }
-                                    if (!rowSpecs.first().fullWidth && rowSpecs.size == 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
+                                    out += listOf(spec)
+                                } else {
+                                    pairBuffer += spec
+                                    if (pairBuffer.size == 2) {
+                                        out += pairBuffer.toList()
+                                        pairBuffer.clear()
+                                    }
+                                }
+                            }
+                            if (pairBuffer.isNotEmpty()) out += pairBuffer.toList()
+                            out
+                        }
+
+                        if (rows.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                EInkText(
+                                    text = "No matching built-in widgets.",
+                                    style = EInkTypography.Body
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                state = builtInListState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .onSizeChanged { size ->
+                                        if (size.height > 0) listViewportHeightPx = size.height.toFloat()
+                                    },
+                                contentPadding = PaddingValues(bottom = 64.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(rows) { rowSpecs ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        for (spec in rowSpecs) {
+                                            BuiltInPreviewTile(
+                                                spec = spec,
+                                                deviceStatus = deviceStatus,
+                                                sampleWeatherData = sampleWeatherData,
+                                                onClick = { onSelectBuiltIn(spec.type) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (!rowSpecs.first().fullWidth && rowSpecs.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                1 -> {
-                    val filteredProviders = remember(androidProviders, query) {
-                        if (query.isBlank()) androidProviders
-                        else androidProviders.filter { it.label.contains(query, ignoreCase = true) }
-                    }
-                    if (filteredProviders.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            EInkText(
-                                text = "No third-party Android widgets found.",
-                                style = EInkTypography.Body
-                            )
+                    1 -> {
+                        val filteredProviders = remember(androidProviders, query) {
+                            if (query.isBlank()) androidProviders
+                            else androidProviders.filter { it.label.contains(query, ignoreCase = true) }
                         }
-                    } else {
-                        val providerRows = remember(filteredProviders) { filteredProviders.chunked(2) }
-                        LazyColumn(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentPadding = PaddingValues(bottom = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(providerRows) { rowProviders ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    for (provider in rowProviders) {
-                                        val preview = remember(provider.providerInfo.provider) {
-                                            widgetPreviewLoader(provider)
-                                        }
-                                        EInkCard(
-                                            onClick = { onSelectAndroidWidget(provider) },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(10.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                        if (filteredProviders.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                EInkText(
+                                    text = "No third-party Android widgets found.",
+                                    style = EInkTypography.Body
+                                )
+                            }
+                        } else {
+                            val providerRows = remember(filteredProviders) { filteredProviders.chunked(2) }
+                            LazyColumn(
+                                state = providerListState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .onSizeChanged { size ->
+                                        if (size.height > 0) listViewportHeightPx = size.height.toFloat()
+                                    },
+                                contentPadding = PaddingValues(bottom = 64.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(providerRows) { rowProviders ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        for (provider in rowProviders) {
+                                            val preview = remember(provider.providerInfo.provider) {
+                                                widgetPreviewLoader(provider)
+                                            }
+                                            EInkCard(
+                                                onClick = { onSelectAndroidWidget(provider) },
+                                                modifier = Modifier.weight(1f)
                                             ) {
-                                                Box(
+                                                Column(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .height(100.dp)
-                                                        .border(1.dp, EInkColors.Black, smallShape)
-                                                        .padding(6.dp),
-                                                    contentAlignment = Alignment.Center
+                                                        .padding(10.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    if (preview != null) {
-                                                        Image(
-                                                            bitmap = preview,
-                                                            contentDescription = provider.label,
-                                                            modifier = Modifier.fillMaxSize(),
-                                                            contentScale = ContentScale.Fit
-                                                        )
-                                                    } else {
-                                                        EInkText(
-                                                            text = provider.label.take(2).uppercase(),
-                                                            style = EInkTypography.HeaderTitle
-                                                        )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(100.dp)
+                                                            .border(1.dp, EInkColors.Black, smallShape)
+                                                            .padding(6.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        if (preview != null) {
+                                                            Image(
+                                                                bitmap = preview,
+                                                                contentDescription = provider.label,
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                contentScale = ContentScale.Fit,
+                                                                colorFilter = grayscaleFilter
+                                                            )
+                                                        } else {
+                                                            EInkText(
+                                                                text = provider.label.take(2).uppercase(),
+                                                                style = EInkTypography.HeaderTitle
+                                                            )
+                                                        }
                                                     }
+                                                    EInkText(
+                                                        text = provider.label,
+                                                        style = EInkTypography.Caption.copy(
+                                                            color = EInkColors.Black,
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        maxLines = 2
+                                                    )
+                                                    EInkText(
+                                                        text = "${provider.minColsEstimate}×${provider.minRowsEstimate}",
+                                                        style = EInkTypography.Caption
+                                                    )
                                                 }
-                                                EInkText(
-                                                    text = provider.label,
-                                                    style = EInkTypography.Caption.copy(
-                                                        color = EInkColors.Black,
-                                                        fontWeight = FontWeight.Bold
-                                                    ),
-                                                    maxLines = 2
-                                                )
-                                                EInkText(
-                                                    text = "${provider.minColsEstimate}×${provider.minRowsEstimate}",
-                                                    style = EInkTypography.Caption
+                                            }
+                                        }
+                                        if (rowProviders.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    2 -> {
+                        val filteredApps = remember(installedApps, query) {
+                            if (query.isBlank()) installedApps
+                            else installedApps.filter { it.label.contains(query, ignoreCase = true) }
+                        }
+                        if (filteredApps.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                EInkText(
+                                    text = "No matching apps found.",
+                                    style = EInkTypography.Body
+                                )
+                            }
+                        } else {
+                            val appRows = remember(filteredApps) { filteredApps.chunked(3) }
+                            LazyColumn(
+                                state = appListState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .onSizeChanged { size ->
+                                        if (size.height > 0) listViewportHeightPx = size.height.toFloat()
+                                    },
+                                contentPadding = PaddingValues(bottom = 64.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(appRows) { rowApps ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        for (app in rowApps) {
+                                            val icon = remember(app.packageName, app.activityName, appIconLoader) {
+                                                appIconLoader(app)
+                                            }
+                                            EInkCard(
+                                                onClick = { onSelectShortcut(app) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(104.dp)
+                                            ) {
+                                                AppShortcutWidget(
+                                                    title = app.label,
+                                                    packageName = app.packageName,
+                                                    appIcon = icon
                                                 )
                                             }
                                         }
-                                    }
-                                    if (rowProviders.size == 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
+                                        repeat(3 - rowApps.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-                2 -> {
-                    val filteredApps = remember(installedApps, query) {
-                        if (query.isBlank()) installedApps
-                        else installedApps.filter { it.label.contains(query, ignoreCase = true) }
-                    }
-                    if (filteredApps.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            EInkText(
-                                text = "No matching apps found.",
-                                style = EInkTypography.Body
-                            )
-                        }
-                    } else {
-                        val appRows = remember(filteredApps) { filteredApps.chunked(3) }
-                        LazyColumn(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentPadding = PaddingValues(bottom = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(appRows) { rowApps ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    for (app in rowApps) {
-                                        val icon = remember(app.packageName, app.activityName, appIconLoader) {
-                                            appIconLoader(app)
-                                        }
-                                        EInkCard(
-                                            onClick = { onSelectShortcut(app) },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(104.dp)
-                                        ) {
-                                            AppShortcutWidget(
-                                                title = app.label,
-                                                packageName = app.packageName,
-                                                appIcon = icon,
-                                                monochromeTint = false
-                                            )
-                                        }
-                                    }
-                                    repeat(3 - rowApps.size) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
+
+                HorizontalScrollControls(
+                    canScrollUp = activeListState.canScrollBackward,
+                    canScrollDown = activeListState.canScrollForward,
+                    onScrollUp = {
+                        scope.launch {
+                            activeListState.scroll {
+                                scrollBy(-(listViewportHeightPx * 0.85f).coerceAtLeast(200f))
                             }
                         }
-                    }
-                }
+                    },
+                    onScrollDown = {
+                        scope.launch {
+                            activeListState.scroll {
+                                scrollBy((listViewportHeightPx * 0.85f).coerceAtLeast(200f))
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 4.dp, bottom = 4.dp)
+                )
             }
             }
             if (statusBanner != null) {

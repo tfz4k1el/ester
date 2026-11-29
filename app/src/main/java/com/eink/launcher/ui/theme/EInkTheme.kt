@@ -14,6 +14,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
@@ -48,12 +50,17 @@ data class DynamicEInkShapes(
     val thinBorder: BorderStroke = EInkShapes.ThinBorder
 )
 
+private val SharedGrayscaleColorFilter: ColorFilter =
+    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+
 data class EInkThemeConfig(
     val textScale: Float = 1.0f,
     val iconSizeDp: Int = 44,
     val cornerRadiusDp: Int = 3,
     val fontFamily: FontFamily? = null,
-    val transparentWidgetBackground: Boolean = false
+    val transparentWidgetBackground: Boolean = false,
+    val globalGrayscale: Boolean = true,
+    val grayscaleFilter: ColorFilter? = SharedGrayscaleColorFilter
 )
 
 val LocalEInkThemeConfig = staticCompositionLocalOf { EInkThemeConfig() }
@@ -153,7 +160,9 @@ fun EInkTheme(
             iconSizeDp = settings.iconSizeDp.coerceIn(28, 72),
             cornerRadiusDp = radius,
             fontFamily = fontFamily,
-            transparentWidgetBackground = settings.transparentWidgetBackground
+            transparentWidgetBackground = settings.transparentWidgetBackground,
+            globalGrayscale = settings.globalGrayscale,
+            grayscaleFilter = if (settings.globalGrayscale) SharedGrayscaleColorFilter else null
         )
     }
 

@@ -48,7 +48,6 @@ import com.eink.launcher.model.DeviceStatus
 import com.eink.launcher.model.GridConfig
 import com.eink.launcher.model.HabitConfig
 import com.eink.launcher.model.HabitStatus
-import com.eink.launcher.model.IconPackInfo
 import com.eink.launcher.model.LauncherThemeSettings
 import com.eink.launcher.model.PageIndicatorStyle
 import com.eink.launcher.model.CurrentlyReadingConfig
@@ -213,7 +212,6 @@ class DesktopSimulationTest {
                         pageIndicatorStyle = PageIndicatorStyle.DOTS,
                         showStatusBar = true,
                         themeSettings = LauncherThemeSettings(),
-                        availableIconPacks = listOf(IconPackInfo("", "System Default")),
                         onDismiss = {},
                         onRequestAddFont = {},
                         onRemoveCustomFont = {},
@@ -446,7 +444,6 @@ class DesktopSimulationTest {
                     pageIndicatorStyle = PageIndicatorStyle.NUMBERS,
                     showStatusBar = true,
                     themeSettings = themeState,
-                    availableIconPacks = listOf(IconPackInfo("", "System Default")),
                     onDismiss = {},
                     onRequestAddFont = {
                         themeState = themeState.copy(
@@ -610,7 +607,6 @@ class DesktopSimulationTest {
                     pageIndicatorStyle = PageIndicatorStyle.NUMBERS,
                     showStatusBar = true,
                     themeSettings = LauncherThemeSettings(),
-                    availableIconPacks = listOf(IconPackInfo("", "System Default")),
                     onDismiss = {},
                     onRequestAddFont = {},
                     onRemoveCustomFont = {},
@@ -639,14 +635,9 @@ class DesktopSimulationTest {
     }
 
     @Test
-    fun `icon manager keeps opaque drawables non-black under monochrome tint`() {
+    fun `icon manager safely handles missing packages with system icons only`() {
         val manager = AppIconManager(composeRule.activity)
-        val drawable = ColorDrawable(Color.rgb(200, 200, 200))
-        drawable.setBounds(0, 0, 48, 48)
-        assertNull(manager.loadAppIcon("non.existent.pkg.xyz", "", "", monochromeBlackIcons = true))
-        val packs = manager.getInstalledIconPacks()
-        assertTrue(packs.any { it.id == AppIconManager.MONOCHROME_PACK_ID })
-        assertFalse(packs.isEmpty())
+        assertNull(manager.loadAppIcon("non.existent.pkg.xyz", ""))
     }
 
     @Test
@@ -659,7 +650,6 @@ class DesktopSimulationTest {
                     pageIndicatorStyle = PageIndicatorStyle.NUMBERS,
                     showStatusBar = true,
                     themeSettings = LauncherThemeSettings(),
-                    availableIconPacks = listOf(IconPackInfo("", "System Default")),
                     onDismiss = {},
                     onRequestAddFont = {},
                     onRemoveCustomFont = {},
@@ -670,9 +660,13 @@ class DesktopSimulationTest {
         composeRule.onNodeWithText("Transparent Widget Background")
             .performScrollTo()
             .performClick()
+        composeRule.onNodeWithText("Global E-Ink Grayscale")
+            .performScrollTo()
+            .performClick()
         composeRule.onNodeWithText("Save").performClick()
         composeRule.waitForIdle()
         assertEquals(true, savedTheme?.transparentWidgetBackground)
+        assertEquals(false, savedTheme?.globalGrayscale)
     }
 
     @Test
@@ -790,6 +784,7 @@ class DesktopSimulationTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("streaks").assertDoesNotExist()
         composeRule.onNodeWithText("WORKOUT").assertIsDisplayed()
         composeRule.onNodeWithText("90 / 120 days").assertIsDisplayed()
         composeRule.onNodeWithText("75%").assertIsDisplayed()
@@ -817,7 +812,7 @@ class DesktopSimulationTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("In a Grove").assertIsDisplayed()
         composeRule.onNodeWithText("Ryunosuke Akutagawa").assertIsDisplayed()
-        composeRule.onNodeWithText("15 min. to read").assertIsDisplayed()
+        composeRule.onNodeWithText("15 min. to read").assertDoesNotExist()
         composeRule.onNodeWithText("20 %").assertIsDisplayed()
         composeRule.onNodeWithText("Read").assertDoesNotExist()
     }
