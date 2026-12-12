@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -55,6 +57,7 @@ import com.eink.launcher.ui.dialogs.ImageGalleryPickerDialog
 import com.eink.launcher.ui.dialogs.LauncherSettingsDialog
 import com.eink.launcher.ui.dialogs.NewHabitOrStreakPromptDialog
 import com.eink.launcher.ui.dialogs.PhotoSettingsDialog
+import com.eink.launcher.ui.dialogs.PresetsDialog
 import com.eink.launcher.ui.dialogs.QuickTileSettingsDialog
 import com.eink.launcher.ui.dialogs.ReadingStreakActionDialog
 import com.eink.launcher.ui.dialogs.ReadingStreakSettingsDialog
@@ -174,7 +177,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        applySystemBarVisibility(hideStatusBar = true)
+        applySystemBarVisibility(hideStatusBar = !viewModel.uiState.value.layout.grid.showCustomStatusBar)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -214,6 +217,7 @@ class MainActivity : ComponentActivity() {
                 var showEsterMenu by rememberSaveable { mutableStateOf(false) }
                 var showLauncherSettings by rememberSaveable { mutableStateOf(false) }
                 var showAddWidgets by rememberSaveable { mutableStateOf(false) }
+                var showPresets by rememberSaveable { mutableStateOf(false) }
 
                 var pendingNamePromptType by remember { mutableStateOf<WidgetType?>(null) }
                 var editingPlacementWidget by remember { mutableStateOf<WidgetItem?>(null) }
@@ -227,6 +231,7 @@ class MainActivity : ComponentActivity() {
                     showEsterMenu ||
                     showLauncherSettings ||
                     showAddWidgets ||
+                    showPresets ||
                     showWallpaperAndGrid ||
                     showGalleryPicker ||
                     pendingNamePromptType != null ||
@@ -241,8 +246,9 @@ class MainActivity : ComponentActivity() {
                     window.decorView.postInvalidate()
                 }
 
-                LaunchedEffect(Unit) {
-                    applySystemBarVisibility(hideStatusBar = true)
+                val showStatusBar = state.layout.grid.showCustomStatusBar
+                LaunchedEffect(showStatusBar) {
+                    applySystemBarVisibility(hideStatusBar = !showStatusBar)
                 }
 
                 LaunchedEffect(pendingBind) {
@@ -268,7 +274,10 @@ class MainActivity : ComponentActivity() {
 
                 val transparentWidgets = state.layout.themeSettings.transparentWidgetBackground
                 val appsByPkg = remember(state.apps) { state.apps.associateBy { it.packageName } }
-                val rootInsetsMod = Modifier.fillMaxSize().navigationBarsPadding()
+                val rootInsetsMod = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .let { if (showStatusBar) it.statusBarsPadding() else it }
 
                 Box(modifier = rootInsetsMod) {
                     DesktopScreen(
@@ -296,7 +305,15 @@ class MainActivity : ComponentActivity() {
                             viewModel.refreshStatus()
                             showEsterMenu = true
                         },
-                        onSwipeDown = { preferControlPanel -> viewModel.handleDesktopSwipeDown(preferControlPanel) },
+                        onSwipeDown = { preferControlPanel ->
+                            val isStatusBarVisible = ViewCompat.getRootWindowInsets(window.decorView)
+                                ?.isVisible(WindowInsetsCompat.Type.statusBars())
+                                ?: showStatusBar
+                            viewModel.handleDesktopSwipeDown(
+                                preferControlPanel = preferControlPanel,
+                                statusBarHidden = !isStatusBarVisible
+                            )
+                        },
                         onOpenMenu = {
                             viewModel.reloadAppsAndProviders()
                             showAllApps = true
@@ -324,8 +341,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onHabitStatusChange = { widget, status ->
                             viewModel.setHabitStatus(widget, LocalDate.now(), status)
-                        },
-                        onOpenWifiSettings = { viewModel.appRepo.openWifiSettings() }
+                        }
                     )
 
                 if (showAllApps) {
@@ -366,9 +382,19 @@ class MainActivity : ComponentActivity() {
                             showAddWidgets = true
                         },
                         onOpenWallpaperAndGrid = { viewModel.setShowWallpaperAndGrid(true) },
+                        onOpenPresets = { showPresets = true },
                         onOpenDefaultHomeApp = {
                             viewModel.appRepo.openDefaultAppsSettings()
                         }
+                    )
+                }
+
+                if (showPresets) {
+                    PresetsDialog(
+                        onApplyPreset = { preset ->
+                            viewModel.applyPreset(preset)
+                        },
+                        onDismiss = { showPresets = false }
                     )
                 }
 
@@ -791,7 +817,7 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            applySystemBarVisibility(hideStatusBar = true)
+            applySystemBarVisibility(hideStatusBar = !viewModel.uiState.value.layout.grid.showCustomStatusBar)
             viewModel.refreshStatus()
         }
     }
@@ -802,6 +828,7 @@ class MainActivity : ComponentActivity() {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.statusBars())
         } else {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
             controller.show(WindowInsetsCompat.Type.statusBars())
         }
     }

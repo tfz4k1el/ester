@@ -26,6 +26,7 @@ fun EsterMenuDialog(
     onOpenLauncherSettings: () -> Unit,
     onOpenAddWidgets: () -> Unit,
     onOpenWallpaperAndGrid: () -> Unit,
+    onOpenPresets: () -> Unit,
     onOpenDefaultHomeApp: () -> Unit
 ) {
     EInkDialogFrame(
@@ -73,6 +74,14 @@ fun EsterMenuDialog(
                 onClick = {
                     onDismiss()
                     onOpenWallpaperAndGrid()
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            EInkButton(
+                label = "Presets",
+                onClick = {
+                    onDismiss()
+                    onOpenPresets()
                 },
                 modifier = Modifier.fillMaxWidth()
             )

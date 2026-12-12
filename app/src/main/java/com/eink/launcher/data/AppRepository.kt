@@ -136,12 +136,6 @@ class AppRepository(private val context: Context) {
         runCatching { context.startActivity(intent) }
     }
 
-    fun openWifiSettings() {
-        val intent = Intent(Settings.ACTION_WIFI_SETTINGS)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-        runCatching { context.startActivity(intent) }
-    }
-
     fun isDefaultLauncher(): Boolean {
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -526,24 +520,45 @@ class AppRepository(private val context: Context) {
     }
 
     @SuppressLint("WrongConstant", "PrivateApi")
-    fun expandNotificationsPanel(preferControlPanel: Boolean = false): Boolean {
-        if (EsterAccessibilityService.expandPanel(preferControlPanel)) return true
-        val methodOrder = if (preferControlPanel) {
-            listOf("expandSettingsPanel", "expandNotificationsPanel")
-        } else {
-            listOf("expandNotificationsPanel", "expandSettingsPanel")
-        }
+    fun expandNotificationsPanel(
+        preferControlPanel: Boolean = true,
+        statusBarHidden: Boolean = false
+    ): Boolean {
+        if (EsterAccessibilityService.expandPanel(preferControlPanel, statusBarHidden)) return true
         val service = runCatching { context.getSystemService("statusbar") }.getOrNull() ?: return false
         val statusBarManager = runCatching { Class.forName("android.app.StatusBarManager") }.getOrNull() ?: return false
-        for (methodName in methodOrder) {
-            val invoked = runCatching {
-                val expand = statusBarManager.getMethod(methodName)
-                expand.isAccessible = true
-                expand.invoke(service)
-                true
-            }.getOrDefault(false)
-            if (invoked) return true
+        val attempts: List<() -> Unit> = if (preferControlPanel) {
+            listOf(
+                {
+                    val m = statusBarManager.getMethod("expandSettingsPanel")
+                    m.isAccessible = true
+                    m.invoke(service)
+                },
+                {
+                    val m = statusBarManager.getMethod("expandSettingsPanel", String::class.java)
+                    m.isAccessible = true
+                    m.invoke(service, null)
+                },
+                {
+                    val m = statusBarManager.getMethod("expandNotificationsPanel")
+                    m.isAccessible = true
+                    m.invoke(service)
+                }
+            )
+        } else {
+            listOf(
+                {
+                    val m = statusBarManager.getMethod("expandNotificationsPanel")
+                    m.isAccessible = true
+                    m.invoke(service)
+                },
+                {
+                    val m = statusBarManager.getMethod("expandSettingsPanel")
+                    m.isAccessible = true
+                    m.invoke(service)
+                }
+            )
         }
-        return false
+        return attempts.any { call -> runCatching { call() }.isSuccess }
     }
 }

@@ -13,6 +13,7 @@ import com.eink.launcher.data.EsterDatabase
 import com.eink.launcher.data.GeoCityResult
 import com.eink.launcher.data.InstalledWidgetProvider
 import com.eink.launcher.data.KoreaderReader
+import com.eink.launcher.data.LauncherPreset
 import com.eink.launcher.data.LayoutRepository
 import com.eink.launcher.data.QuickTileHelper
 import com.eink.launcher.data.ReaderSyncRepository
@@ -988,8 +989,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateWidgetConfig(widget.copy(streakConfig = cfg.withAdjustedDays(entryId, delta)))
     }
 
-    fun handleDesktopSwipeDown(preferControlPanel: Boolean) {
-        if (!appRepo.expandNotificationsPanel(preferControlPanel)) {
+    fun handleDesktopSwipeDown(
+        preferControlPanel: Boolean = true,
+        statusBarHidden: Boolean = !_uiState.value.layout.grid.showCustomStatusBar
+    ) {
+        if (!appRepo.expandNotificationsPanel(preferControlPanel, statusBarHidden)) {
             _uiState.update {
                 it.copy(
                     statusMessage = "Enable 'ester' in Accessibility Settings for swipe-down",
@@ -1032,27 +1036,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetToDefaultLayout() {
+        replaceLayoutWithCleanState(layoutRepo.resetToDefault())
+    }
+
+    fun applyPreset(preset: LauncherPreset) {
+        replaceLayoutWithCleanState(preset.buildLayout(LocalDate.now()))
+        showMessage("Applied preset: ${preset.name}")
+    }
+
+    private fun replaceLayoutWithCleanState(target: PersistedLauncherData) {
         val current = _uiState.value.layout
         for (w in current.widgets) {
             if (w.type == WidgetType.ANDROID_WIDGET && w.appWidgetId >= 0) {
                 hostManager.deleteId(w.appWidgetId)
             }
         }
-        if (current.wallpaper.imagePath.isNotBlank()) {
+        if (current.wallpaper.imagePath.isNotBlank() &&
+            current.wallpaper.imagePath != target.wallpaper.imagePath
+        ) {
             runCatching { File(current.wallpaper.imagePath).delete() }
         }
-        val defaults = layoutRepo.resetToDefault()
-        for (w in current.widgets) {
-            db.deleteWidgetData(w.id)
+        val idsToClear = (current.widgets.map { it.id } + target.widgets.map { it.id }).distinct()
+        for (id in idsToClear) {
+            db.deleteWidgetData(id)
         }
-        val hydratedDefaults = defaults.copy(
-            widgets = db.hydrateWidgets(defaults.widgets, preferDatabaseValues = false)
+        val hydrated = target.copy(
+            widgets = db.hydrateWidgets(target.widgets, preferDatabaseValues = false)
         )
-        layoutRepo.save(hydratedDefaults)
-        cleanupUnusedPhotoFiles(hydratedDefaults.widgets)
+        layoutRepo.save(hydrated)
+        cleanupUnusedPhotoFiles(hydrated.widgets)
         _uiState.update {
             it.copy(
-                layout = hydratedDefaults,
+                layout = hydrated,
                 currentPage = 0,
                 weatherDataMap = emptyMap(),
                 dbSummary = db.statsSummary()

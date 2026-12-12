@@ -37,6 +37,7 @@ import com.eink.launcher.data.AppIconManager
 import com.eink.launcher.data.AppRepository
 import com.eink.launcher.data.DeviceImageEntry
 import com.eink.launcher.data.EsterDatabase
+import com.eink.launcher.data.LauncherPresets
 import com.eink.launcher.data.LayoutRepository
 import com.eink.launcher.ui.components.EInkDialogFrame
 import com.eink.launcher.ui.components.LocalStatusBanner
@@ -65,6 +66,7 @@ import com.eink.launcher.ui.dialogs.ImageGalleryPickerDialog
 import com.eink.launcher.ui.dialogs.LauncherSettingsDialog
 import com.eink.launcher.ui.dialogs.NewHabitOrStreakPromptDialog
 import com.eink.launcher.ui.dialogs.PhotoSettingsDialog
+import com.eink.launcher.ui.dialogs.PresetsDialog
 import com.eink.launcher.ui.dialogs.StreakSettingsDialog
 import com.eink.launcher.ui.dialogs.WidgetSpanDialog
 import com.eink.launcher.ui.screens.AddWidgetScreen
@@ -133,8 +135,7 @@ class DesktopSimulationTest {
                     onOpenMenu = {},
                     onOpenAddWidget = {},
                     onWidgetTap = {},
-                    onWidgetLongPress = { selectedForResize = it },
-                    onOpenWifiSettings = {}
+                    onWidgetLongPress = { selectedForResize = it }
                 )
 
                 val resizing = selectedForResize
@@ -204,6 +205,7 @@ class DesktopSimulationTest {
                     onOpenLauncherSettings = { openedSettings = true },
                     onOpenAddWidgets = {},
                     onOpenWallpaperAndGrid = {},
+                    onOpenPresets = {},
                     onOpenDefaultHomeApp = {}
                 )
                 if (openedSettings) {
@@ -224,6 +226,7 @@ class DesktopSimulationTest {
         composeRule.onNodeWithText("Launcher settings").assertIsDisplayed()
         composeRule.onNodeWithText("Add widgets").assertIsDisplayed()
         composeRule.onNodeWithText("Wallpaper and grid").assertIsDisplayed()
+        composeRule.onNodeWithText("Presets").assertIsDisplayed()
         composeRule.onNodeWithText("Default Home app").assertIsDisplayed()
 
         composeRule.onNodeWithText("Launcher settings").performClick()
@@ -521,8 +524,7 @@ class DesktopSimulationTest {
                         onOpenMenu = {},
                         onOpenAddWidget = { desktopTapped = true },
                         onWidgetTap = { desktopTapped = true },
-                        onWidgetLongPress = {},
-                        onOpenWifiSettings = {}
+                        onWidgetLongPress = {}
                     )
                     AppDrawerDialog(
                         apps = emptyList(),
@@ -703,12 +705,12 @@ class DesktopSimulationTest {
     }
 
     @Test
-    fun `desktop hides custom status bar when disabled and swipe down opens notifications`() {
-        var swipeDownTriggered = false
+    fun `desktop omits custom status bar even when enabled and swipe down reveals control center`() {
+        var swipeDownPreferControlPanel: Boolean? = null
         composeRule.setContent {
             EInkTheme {
                 DesktopScreen(
-                    grid = GridConfig(showCustomStatusBar = false, pageCount = 1),
+                    grid = GridConfig(showCustomStatusBar = true, pageCount = 1),
                     widgets = emptyList(),
                     deviceStatus = DeviceStatus(timeText = "09:41 AM", batteryPercent = 85),
                     currentPage = 0,
@@ -721,16 +723,21 @@ class DesktopSimulationTest {
                     onOpenAddWidget = {},
                     onWidgetTap = {},
                     onWidgetLongPress = {},
-                    onOpenWifiSettings = {},
-                    onSwipeDown = { _ -> swipeDownTriggered = true }
+                    onSwipeDown = { preferControlPanel -> swipeDownPreferControlPanel = preferControlPanel }
                 )
             }
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("09:41 AM").assertDoesNotExist()
-        composeRule.onRoot().performTouchInput { swipeDown() }
+        composeRule.onNodeWithText("85%").assertDoesNotExist()
+        composeRule.onRoot().performTouchInput {
+            swipeDown(
+                startY = centerY * 0.4f,
+                endY = centerY * 1.4f
+            )
+        }
         composeRule.waitForIdle()
-        assertTrue(swipeDownTriggered)
+        assertEquals(true, swipeDownPreferControlPanel)
     }
 
     @Test
@@ -911,5 +918,87 @@ class DesktopSimulationTest {
         } finally {
             store.clear()
         }
+    }
+
+    @Test
+    fun `ester menu presets item opens presets dialog and hafiz reader preset has no media or book data`() {
+        var openPresets by mutableStateOf(false)
+        var appliedId = ""
+        composeRule.setContent {
+            EInkTheme {
+                EsterMenuDialog(
+                    isDefaultHome = true,
+                    onDismiss = {},
+                    onOpenLauncherSettings = {},
+                    onOpenAddWidgets = {},
+                    onOpenWallpaperAndGrid = {},
+                    onOpenPresets = { openPresets = true },
+                    onOpenDefaultHomeApp = {}
+                )
+                if (openPresets) {
+                    PresetsDialog(
+                        onApplyPreset = { appliedId = it.id },
+                        onDismiss = { openPresets = false }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Presets").performClick()
+        composeRule.waitForIdle()
+        assertTrue(openPresets)
+        composeRule.onNodeWithText("Hafiz Reader").assertIsDisplayed()
+        composeRule.onNodeWithText("Classic Default").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Apply preset")[0].performClick()
+        composeRule.waitForIdle()
+        assertEquals("hafiz_reader", appliedId)
+
+        val preset = LauncherPresets.all.first { it.id == "hafiz_reader" }
+        val today = java.time.LocalDate.of(2026, 12, 12)
+        val layout = preset.buildLayout(today)
+        assertEquals(4, layout.grid.columns)
+        assertEquals(5, layout.grid.rows)
+        assertEquals(2, layout.grid.pageCount)
+        assertEquals("", layout.wallpaper.imagePath)
+        assertEquals(9, layout.widgets.size)
+
+        layout.widgets.forEach { w ->
+            w.photoConfig?.let { assertTrue(it.imagePaths.isEmpty()) }
+            w.habitConfig?.let { assertTrue(it.logs.isEmpty()) }
+            w.streakConfig?.items?.forEach { entry ->
+                assertEquals(0, entry.currentDays)
+                assertEquals(today.toString(), entry.startDate)
+            }
+            w.readingStreakConfig?.let { cfg ->
+                assertEquals("", cfg.currentBookTitle)
+                assertEquals("", cfg.readerPackage)
+                assertTrue(cfg.dailyLogs.isEmpty())
+                assertTrue(cfg.syncedDailyLogs.isEmpty())
+            }
+            w.currentlyReadingConfig?.let { cfg ->
+                assertEquals("", cfg.coverImagePath)
+                assertEquals("", cfg.bookFilePath)
+                assertEquals("", cfg.readerPackage)
+            }
+        }
+    }
+
+    @Test
+    fun `viewModel applyPreset replaces layout and clears old sqlite widget data`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = MainViewModel(app)
+        val preset = LauncherPresets.all.first { it.id == "hafiz_reader" }
+        vm.applyPreset(preset)
+        val applied = vm.uiState.value.layout
+        assertEquals("ハフィズのリーダー", applied.grid.pageHeaderTitle)
+        assertEquals(false, applied.themeSettings.showAppLabels)
+        assertEquals(AppDrawerViewMode.GRID, applied.drawerViewMode)
+        val habit = applied.widgets.first { it.id == "w_21187740" }.habitConfig!!
+        assertEquals("Study", habit.habitName)
+        assertEquals(35, habit.targetDays)
+        assertTrue(habit.logs.isEmpty())
+        val streak = applied.widgets.first { it.id == "w_3196e538" }.streakConfig!!.items.first()
+        assertEquals("Clen Diet", streak.title)
+        assertEquals(0, streak.currentDays)
     }
 }

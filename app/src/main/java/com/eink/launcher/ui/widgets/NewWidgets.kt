@@ -472,7 +472,7 @@ fun QuickTileWidget(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         val labelSpace = if (showLabel) 18.dp else 0.dp
@@ -503,59 +503,73 @@ fun QuickTileWidget(
 }
 
 @Composable
-fun QuickTileIcon(type: QuickTileType, color: Color, size: Dp = 24.dp) {
+fun QuickTileIcon(type: QuickTileType, color: Color, size: Dp = 28.dp) {
     Canvas(modifier = Modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val stroke = (this.size.minDimension * 0.082f).coerceAtLeast(2.2.dp.toPx())
+        val stroke = (this.size.minDimension * 0.072f).coerceIn(1.8.dp.toPx(), 4.2.dp.toPx())
         when (type) {
             QuickTileType.WIFI -> {
                 val cx = w / 2f
-                val by = h * 0.80f
-                for (r in listOf(w * 0.44f, w * 0.27f)) {
+                val by = h * 0.76f
+                for (r in listOf(w * 0.48f, w * 0.32f, w * 0.17f)) {
                     drawArc(
                         color = color,
-                        startAngle = 225f,
-                        sweepAngle = 90f,
+                        startAngle = 228f,
+                        sweepAngle = 84f,
                         useCenter = false,
                         topLeft = Offset(cx - r, by - r),
                         size = Size(r * 2, r * 2),
                         style = Stroke(width = stroke, cap = StrokeCap.Round)
                     )
                 }
-                drawCircle(color, radius = stroke * 0.85f, center = Offset(cx, by))
+                drawCircle(color, radius = stroke * 0.75f, center = Offset(cx, by))
             }
             QuickTileType.BLUETOOTH -> {
                 val path = Path().apply {
-                    moveTo(w * 0.34f, h * 0.32f)
+                    moveTo(w * 0.30f, h * 0.30f)
                     lineTo(w * 0.68f, h * 0.68f)
-                    lineTo(w * 0.5f, h * 0.86f)
-                    lineTo(w * 0.5f, h * 0.14f)
+                    lineTo(w * 0.48f, h * 0.86f)
+                    lineTo(w * 0.48f, h * 0.14f)
                     lineTo(w * 0.68f, h * 0.32f)
-                    lineTo(w * 0.34f, h * 0.68f)
+                    lineTo(w * 0.30f, h * 0.70f)
                 }
                 drawPath(path, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
             QuickTileType.BRIGHTNESS -> {
                 val cx = w / 2f
                 val cy = h / 2f
-                val r = w * 0.2f
-                drawCircle(color, radius = r, center = Offset(cx, cy), style = Stroke(width = stroke))
+                drawCircle(color, radius = w * 0.19f, center = Offset(cx, cy), style = Stroke(width = stroke))
                 for (i in 0 until 8) {
                     val a = (Math.PI / 4.0) * i
                     drawLine(
                         color,
-                        Offset(cx + (w * 0.30f * cos(a)).toFloat(), cy + (h * 0.30f * sin(a)).toFloat()),
-                        Offset(cx + (w * 0.44f * cos(a)).toFloat(), cy + (h * 0.44f * sin(a)).toFloat()),
+                        Offset(cx + (w * 0.29f * cos(a)).toFloat(), cy + (h * 0.29f * sin(a)).toFloat()),
+                        Offset(cx + (w * 0.42f * cos(a)).toFloat(), cy + (h * 0.42f * sin(a)).toFloat()),
                         stroke,
                         StrokeCap.Round
                     )
                 }
             }
             QuickTileType.AIRPLANE_MODE -> {
-                drawLine(color, Offset(w * 0.5f, h * 0.14f), Offset(w * 0.5f, h * 0.86f), stroke, StrokeCap.Round)
-                drawLine(color, Offset(w * 0.16f, h * 0.48f), Offset(w * 0.84f, h * 0.48f), stroke, StrokeCap.Round)
-                drawLine(color, Offset(w * 0.34f, h * 0.82f), Offset(w * 0.66f, h * 0.82f), stroke, StrokeCap.Round)
+                val plane = Path().apply {
+                    moveTo(w * 0.50f, h * 0.14f)
+                    lineTo(w * 0.55f, h * 0.39f)
+                    lineTo(w * 0.84f, h * 0.54f)
+                    lineTo(w * 0.84f, h * 0.62f)
+                    lineTo(w * 0.55f, h * 0.54f)
+                    lineTo(w * 0.54f, h * 0.75f)
+                    lineTo(w * 0.66f, h * 0.84f)
+                    lineTo(w * 0.50f, h * 0.80f)
+                    lineTo(w * 0.34f, h * 0.84f)
+                    lineTo(w * 0.46f, h * 0.75f)
+                    lineTo(w * 0.45f, h * 0.54f)
+                    lineTo(w * 0.16f, h * 0.62f)
+                    lineTo(w * 0.16f, h * 0.54f)
+                    lineTo(w * 0.45f, h * 0.39f)
+                    close()
+                }
+                drawPath(plane, color, style = Stroke(width = stroke * 0.9f, join = StrokeJoin.Round))
             }
             QuickTileType.DO_NOT_DISTURB -> {
                 drawCircle(color, radius = w * 0.36f, center = Offset(w / 2f, h / 2f), style = Stroke(width = stroke))
@@ -563,44 +577,72 @@ fun QuickTileIcon(type: QuickTileType, color: Color, size: Dp = 24.dp) {
             }
             QuickTileType.VOLUME -> {
                 val speaker = Path().apply {
-                    moveTo(w * 0.18f, h * 0.38f)
-                    lineTo(w * 0.36f, h * 0.38f)
-                    lineTo(w * 0.56f, h * 0.20f)
-                    lineTo(w * 0.56f, h * 0.80f)
-                    lineTo(w * 0.36f, h * 0.62f)
-                    lineTo(w * 0.18f, h * 0.62f)
+                    moveTo(w * 0.16f, h * 0.38f)
+                    lineTo(w * 0.34f, h * 0.38f)
+                    lineTo(w * 0.54f, h * 0.20f)
+                    lineTo(w * 0.54f, h * 0.80f)
+                    lineTo(w * 0.34f, h * 0.62f)
+                    lineTo(w * 0.16f, h * 0.62f)
                     close()
                 }
                 drawPath(speaker, color, style = Stroke(width = stroke, join = StrokeJoin.Round))
                 drawArc(
                     color, startAngle = -45f, sweepAngle = 90f, useCenter = false,
-                    topLeft = Offset(w * 0.52f, h * 0.28f), size = Size(w * 0.3f, h * 0.44f),
-                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                    topLeft = Offset(w * 0.52f, h * 0.32f), size = Size(w * 0.22f, h * 0.36f),
+                    style = Stroke(width = stroke * 0.9f, cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color, startAngle = -48f, sweepAngle = 96f, useCenter = false,
+                    topLeft = Offset(w * 0.50f, h * 0.18f), size = Size(w * 0.34f, h * 0.64f),
+                    style = Stroke(width = stroke * 0.9f, cap = StrokeCap.Round)
                 )
             }
             QuickTileType.AUTO_ROTATE -> {
                 drawArc(
-                    color, startAngle = 30f, sweepAngle = 270f, useCenter = false,
-                    topLeft = Offset(w * 0.18f, h * 0.18f), size = Size(w * 0.64f, h * 0.64f),
+                    color, startAngle = 35f, sweepAngle = 275f, useCenter = false,
+                    topLeft = Offset(w * 0.16f, h * 0.16f), size = Size(w * 0.68f, h * 0.68f),
                     style = Stroke(width = stroke, cap = StrokeCap.Round)
                 )
-                drawRect(color, topLeft = Offset(w * 0.38f, h * 0.34f), size = Size(w * 0.24f, h * 0.32f), style = Stroke(width = stroke * 0.85f))
+                drawRoundRect(
+                    color,
+                    topLeft = Offset(w * 0.37f, h * 0.33f),
+                    size = Size(w * 0.26f, h * 0.34f),
+                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    style = Stroke(width = stroke * 0.85f)
+                )
             }
             QuickTileType.BATTERY_SAVER -> {
                 drawRoundRect(
                     color,
-                    topLeft = Offset(w * 0.16f, h * 0.28f),
-                    size = Size(w * 0.60f, h * 0.44f),
-                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    topLeft = Offset(w * 0.14f, h * 0.28f),
+                    size = Size(w * 0.62f, h * 0.44f),
+                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
                     style = Stroke(width = stroke)
                 )
-                drawRect(color, topLeft = Offset(w * 0.78f, h * 0.40f), size = Size(w * 0.08f, h * 0.20f))
-                drawLine(color, Offset(w * 0.46f, h * 0.38f), Offset(w * 0.46f, h * 0.62f), stroke)
-                drawLine(color, Offset(w * 0.34f, h * 0.50f), Offset(w * 0.58f, h * 0.50f), stroke)
+                drawRoundRect(
+                    color,
+                    topLeft = Offset(w * 0.78f, h * 0.39f),
+                    size = Size(w * 0.08f, h * 0.22f),
+                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+                )
+                drawLine(color, Offset(w * 0.45f, h * 0.38f), Offset(w * 0.45f, h * 0.62f), stroke * 0.9f, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.33f, h * 0.50f), Offset(w * 0.57f, h * 0.50f), stroke * 0.9f, StrokeCap.Round)
             }
             QuickTileType.SETTINGS -> {
-                drawCircle(color, radius = w * 0.20f, center = Offset(w / 2f, h / 2f), style = Stroke(width = stroke))
-                drawCircle(color, radius = w * 0.36f, center = Offset(w / 2f, h / 2f), style = Stroke(width = stroke * 0.9f))
+                val cx = w / 2f
+                val cy = h / 2f
+                drawCircle(color, radius = w * 0.30f, center = Offset(cx, cy), style = Stroke(width = stroke))
+                for (i in 0 until 8) {
+                    val a = (Math.PI / 4.0) * i
+                    drawLine(
+                        color,
+                        Offset(cx + (w * 0.30f * cos(a)).toFloat(), cy + (h * 0.30f * sin(a)).toFloat()),
+                        Offset(cx + (w * 0.42f * cos(a)).toFloat(), cy + (h * 0.42f * sin(a)).toFloat()),
+                        stroke,
+                        StrokeCap.Round
+                    )
+                }
+                drawCircle(color, radius = w * 0.12f, center = Offset(cx, cy), style = Stroke(width = stroke * 0.9f))
             }
         }
     }
@@ -800,155 +842,206 @@ fun StreakWidget(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        val compact = maxHeight < 150.dp
+        val compact = maxHeight < 130.dp
         val maxItemsToShow = when {
             maxHeight < 130.dp -> 1
             maxHeight < 250.dp -> 2
             else -> 3
         }
-        val ringSize = when {
-            maxHeight < 130.dp -> 50.dp
-            maxItemsToShow >= 2 && maxHeight < 220.dp -> 52.dp
-            else -> 64.dp
-        }
         val visibleItems = items.take(maxItemsToShow)
+        val itemCount = visibleItems.size.coerceAtLeast(1)
+        val dividerOverhead = if (itemCount > 1) (itemCount - 1) * 18.dp.value else 0f
+        val perRowHeight = ((maxHeight.value - dividerOverhead) / itemCount).dp
+        val ringSize = min(
+            (perRowHeight * 0.88f).coerceIn(54.dp, if (itemCount == 1) 104.dp else 82.dp),
+            maxWidth * 0.36f
+        ).coerceAtLeast(52.dp)
 
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)
-        ) {
-            if (visibleItems.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    EInkText("Tap to add streak", style = EInkTypography.Caption)
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    verticalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    visibleItems.forEach { entry ->
-                        val target = entry.targetDays.coerceAtLeast(1)
-                        val progress = (entry.currentDays.toFloat() / target.toFloat()).coerceIn(0f, 1f)
-                        val pct = (progress * 100f).roundToInt()
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        if (visibleItems.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                EInkText("Tap to add streak", style = EInkTypography.Caption)
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceEvenly
+            ) {
+                visibleItems.forEachIndexed { idx, entry ->
+                    val target = entry.targetDays.coerceAtLeast(1)
+                    val progress = (entry.currentDays.toFloat() / target.toFloat()).coerceIn(0f, 1f)
+                    val pct = (progress * 100f).roundToInt()
+
+                    if (idx > 0) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp)
+                                .height(1.dp)
+                                .background(EInkColors.LightGray)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        // Segmented radial progress ring (inspired by segmented task progress card)
+                        Box(
+                            modifier = Modifier.size(ringSize),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier.size(ringSize),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val strokeW = 5.dp.toPx()
-                                    val inset = strokeW / 2f
-                                    val arcSize = Size(size.width - strokeW, size.height - strokeW)
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val segments = 20
+                                val gapDeg = 3.2f
+                                val sweepDeg = (360f / segments) - gapDeg
+                                val strokeW = (this.size.minDimension * 0.17f).coerceIn(8.dp.toPx(), 16.dp.toPx())
+                                val inset = strokeW / 2f
+                                val arcSize = Size(size.width - strokeW, size.height - strokeW)
+                                val filledCount = if (progress <= 0f) {
+                                    0
+                                } else {
+                                    (progress * segments).roundToInt().coerceIn(1, segments)
+                                }
+
+                                for (s in 0 until segments) {
+                                    val start = -90f + s * (360f / segments) + gapDeg / 2f
                                     drawArc(
-                                        color = EInkColors.LightGray,
-                                        startAngle = 0f,
-                                        sweepAngle = 360f,
+                                        color = if (s < filledCount) EInkColors.Black else EInkColors.LightGray,
+                                        startAngle = start,
+                                        sweepAngle = sweepDeg,
                                         useCenter = false,
                                         topLeft = Offset(inset, inset),
                                         size = arcSize,
-                                        style = Stroke(width = strokeW)
+                                        style = Stroke(width = strokeW, cap = StrokeCap.Butt)
                                     )
-                                    if (progress > 0f) {
-                                        drawArc(
-                                            color = EInkColors.Black,
-                                            startAngle = -90f,
-                                            sweepAngle = 360f * progress,
-                                            useCenter = false,
-                                            topLeft = Offset(inset, inset),
-                                            size = arcSize,
-                                            style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                                        )
-                                    }
                                 }
-                                EInkText(
-                                    text = "$pct%",
-                                    style = EInkTypography.Body.copy(
-                                        fontSize = if (ringSize < 56.dp) 12.sp else 14.sp,
-                                        fontWeight = FontWeight.Medium
-                                    ),
-                                    maxLines = 1
-                                )
                             }
+                            EInkText(
+                                text = "$pct%",
+                                style = EInkTypography.DisplayClock.copy(
+                                    fontSize = (ringSize.value * 0.22f).coerceIn(13f, 20f).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = EInkColors.Black,
+                                    letterSpacing = (-0.5).sp
+                                ),
+                                maxLines = 1
+                            )
+                        }
 
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
+                        // Full-width right column anchored to ring top & bottom (name on top, progress on bottom)
+                        val showFullDates = perRowHeight >= 112.dp
+                        val dateRangeText = listOf(entry.startDate, entry.endDate)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" – ")
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(ringSize)
+                                .padding(vertical = 4.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
                                 EInkText(
                                     text = entry.title.ifBlank { "STREAK" }.uppercase(),
-                                    style = EInkTypography.Body.copy(
-                                        fontSize = 12.sp,
+                                    style = EInkTypography.CardTitle.copy(
+                                        fontSize = if (compact) 14.sp else 15.sp,
                                         fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.6.sp
-                                    ),
-                                    maxLines = 1
-                                )
-                                EInkText(
-                                    text = "${entry.currentDays} / $target days",
-                                    style = EInkTypography.Caption.copy(
-                                        fontSize = 11.sp,
+                                        letterSpacing = 0.6.sp,
                                         color = EInkColors.Black
                                     ),
                                     maxLines = 1
                                 )
-                                if (entry.startDate.isNotBlank() || entry.endDate.isNotBlank()) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(5.dp)
-                                                    .background(EInkColors.Black, CircleShape)
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(1.2.dp)
-                                                    .height(10.dp)
-                                                    .background(EInkColors.Black)
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(5.dp)
-                                                    .background(EInkColors.Black, CircleShape)
-                                            )
-                                        }
-                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            EInkText(
-                                                text = entry.startDate,
-                                                style = EInkTypography.Caption.copy(fontSize = 9.sp, color = EInkColors.MidGray),
-                                                maxLines = 1
-                                            )
-                                            EInkText(
-                                                text = entry.endDate,
-                                                style = EInkTypography.Caption.copy(fontSize = 9.sp, color = EInkColors.MidGray),
-                                                maxLines = 1
-                                            )
-                                        }
+                                if (!showFullDates && dateRangeText.isNotBlank()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    EInkText(
+                                        text = dateRangeText,
+                                        style = EInkTypography.Caption.copy(
+                                            fontSize = 10.sp,
+                                            color = EInkColors.MidGray
+                                        ),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (showFullDates && (entry.startDate.isNotBlank() || entry.endDate.isNotBlank())) {
+                                    if (entry.startDate.isNotBlank()) {
+                                        StreakKeyValueRow(
+                                            label = "Start",
+                                            value = entry.startDate,
+                                            compact = false
+                                        )
+                                    }
+                                    if (entry.endDate.isNotBlank()) {
+                                        StreakKeyValueRow(
+                                            label = "End",
+                                            value = entry.endDate,
+                                            compact = false
+                                        )
                                     }
                                 }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(1.dp)
+                                        .background(EInkColors.LightGray)
+                                )
+                                StreakKeyValueRow(
+                                    label = "Days",
+                                    value = "${entry.currentDays} / $target days",
+                                    compact = compact
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StreakKeyValueRow(
+    label: String,
+    value: String,
+    compact: Boolean
+) {
+    val fontSize = if (compact) 11.sp else 12.sp
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        EInkText(
+            text = label,
+            style = EInkTypography.Caption.copy(
+                fontSize = fontSize,
+                color = EInkColors.MidGray
+            ),
+            maxLines = 1
+        )
+        Spacer(Modifier.width(8.dp))
+        EInkText(
+            text = value,
+            style = EInkTypography.Caption.copy(
+                fontSize = fontSize,
+                fontWeight = FontWeight.Medium,
+                color = EInkColors.Black
+            ),
+            maxLines = 1
+        )
     }
 }
 
@@ -985,13 +1078,13 @@ fun CurrentlyReadingWidget(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(10.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         val compact = maxHeight < 105.dp
         Row(
             modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Bottom
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
@@ -999,7 +1092,7 @@ fun CurrentlyReadingWidget(
                     .aspectRatio(0.68f)
                     .clip(smallShape)
                     .background(EInkColors.LightGray)
-                    .border(1.dp, EInkColors.Black, smallShape),
+                    .border(1.2.dp, EInkColors.Black, smallShape),
                 contentAlignment = Alignment.Center
             ) {
                 if (coverBitmap != null) {
@@ -1040,32 +1133,36 @@ fun CurrentlyReadingWidget(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
-                verticalArrangement = Arrangement.Bottom
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                EInkText(
-                    text = title,
-                    style = EInkTypography.CardTitle.copy(
-                        fontSize = if (compact) 14.sp else 16.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    maxLines = 2
-                )
-                if (author.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
+                Column(modifier = Modifier.fillMaxWidth()) {
                     EInkText(
-                        text = author,
-                        style = EInkTypography.Caption.copy(
-                            fontSize = if (compact) 11.sp else 12.sp,
-                            color = EInkColors.MidGray
+                        text = title,
+                        style = EInkTypography.CardTitle.copy(
+                            fontSize = if (compact) 14.sp else 16.sp,
+                            lineHeight = if (compact) 18.sp else 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EInkColors.Black
                         ),
-                        maxLines = 1
+                        maxLines = 2
                     )
+                    if (author.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        EInkText(
+                            text = author,
+                            style = EInkTypography.Caption.copy(
+                                fontSize = if (compact) 11.sp else 12.sp,
+                                color = EInkColors.DarkGray
+                            ),
+                            maxLines = 1
+                        )
+                    }
                 }
-                Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     EInkProgressBar(
                         progress = progress,
@@ -1075,8 +1172,8 @@ fun CurrentlyReadingWidget(
                         text = "$pct %",
                         style = EInkTypography.Caption.copy(
                             fontSize = 12.sp,
-                            color = EInkColors.MidGray,
-                            fontWeight = FontWeight.Medium
+                            color = EInkColors.Black,
+                            fontWeight = FontWeight.Bold
                         ),
                         maxLines = 1
                     )
